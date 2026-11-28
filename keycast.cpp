@@ -80,8 +80,10 @@ int tickerVertical = 0;
 // width of the ticker as a percentage of the available screen width
 int tickerWidthPercent = 100;
 
-// 0 = text, 1..7 = keycap presets (see getTickerCapStyle)
+// 0 = text, 1..12 = keycap presets (see getTickerCapStyle)
 int keyCapStyle = 0;
+// apply the raised/bevel look to the non-3D presets as well
+BOOL keyCap3D = TRUE;
 // derived: non-zero means special keys / mouse actions are shown as icons
 int keyIconStyle = 0;
 
@@ -356,6 +358,13 @@ static void refreshSoundThemeCombo(HWND hwndDlg) {
     if(sel >= 0) {
         ComboBox_SetCurSel(hSound, sel);
     }
+}
+// The "3D effect" switch only matters for the non-3D presets (1..7). Hide it
+// for "text" (0) and for the dedicated 3D presets (8..12) where it does nothing.
+static void syncKeyCap3DControl(HWND hwndDlg) {
+    int style = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE));
+    BOOL show = (style >= 1 && style <= 7);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_KEYCAP3D), show ? SW_SHOW : SW_HIDE);
 }
 
 #define IDI_TRAY       100
@@ -777,6 +786,12 @@ struct TickerCapStyle {
     BOOL shadow;
     BOOL glow;
     Color top, bottom, border, text;
+    BOOL bevel;          // draw a raised top face over a darker key skirt
+    Color side;          // skirt / side color
+    Color highlight;     // top-edge highlight
+    REAL bevelSide;      // horizontal inset of the top face
+    REAL bevelTop;       // vertical inset at the top
+    REAL bevelBottom;    // visible skirt height at the bottom
 };
 static Color capColorRef(COLORREF c, int alpha) {
     return Color((BYTE)alpha, GetRValue(c), GetGValue(c), GetBValue(c));
@@ -786,6 +801,18 @@ static Color capLighten(COLORREF c, REAL f) {
     int g = GetGValue(c) + (int)((255 - GetGValue(c))*f);
     int b = GetBValue(c) + (int)((255 - GetBValue(c))*f);
     return Color(255, (BYTE)r, (BYTE)g, (BYTE)b);
+}
+static Color capDarkenColor(Color c, REAL f) {
+    int r = (int)(c.GetR() * (1.0f - f));
+    int g = (int)(c.GetG() * (1.0f - f));
+    int b = (int)(c.GetB() * (1.0f - f));
+    return Color(c.GetA(), (BYTE)r, (BYTE)g, (BYTE)b);
+}
+static Color capLightenColor(Color c, REAL f) {
+    int r = c.GetR() + (int)((255 - c.GetR())*f);
+    int g = c.GetG() + (int)((255 - c.GetG())*f);
+    int b = c.GetB() + (int)((255 - c.GetB())*f);
+    return Color(c.GetA(), (BYTE)r, (BYTE)g, (BYTE)b);
 }
 static TickerCapStyle getTickerCapStyle() {
     TickerCapStyle s;
@@ -798,6 +825,12 @@ static TickerCapStyle getTickerCapStyle() {
     s.bottom = Color(255, 37, 99, 235);
     s.border = Color(255, 30, 64, 175);
     s.text = Color(255, 255, 255, 255);
+    s.bevel = FALSE;
+    s.side = Color(255, 40, 44, 52);
+    s.highlight = Color(255, 255, 255, 255);
+    s.bevelSide = 2.0f;
+    s.bevelTop = 1.0f;
+    s.bevelBottom = 4.0f;
     switch(keyCapStyle) {
         case 1: // 简约
             break;
@@ -856,8 +889,91 @@ static TickerCapStyle getTickerCapStyle() {
             s.border = capColorRef(labelSettings.borderColor, 255);
             s.text = capColorRef(labelSettings.textColor, 255);
             break;
+        case 8: // 立体灰
+            s.radius = 7;
+            s.insetY = 2;
+            s.borderWidth = 1;
+            s.bevel = TRUE;
+            s.side = Color(255, 64, 68, 76);
+            s.top = Color(255, 238, 240, 244);
+            s.bottom = Color(255, 196, 200, 208);
+            s.border = Color(255, 120, 124, 132);
+            s.highlight = Color(255, 255, 255, 255);
+            s.text = Color(255, 35, 38, 44);
+            s.bevelSide = 2.0f;
+            s.bevelTop = 1.0f;
+            s.bevelBottom = 4.0f;
+            break;
+        case 9: // 立体黑
+            s.radius = 6;
+            s.insetY = 2;
+            s.borderWidth = 1;
+            s.bevel = TRUE;
+            s.side = Color(255, 16, 18, 22);
+            s.top = Color(255, 74, 78, 86);
+            s.bottom = Color(255, 34, 36, 42);
+            s.border = Color(255, 8, 8, 10);
+            s.highlight = Color(255, 150, 156, 168);
+            s.text = Color(255, 240, 240, 245);
+            s.bevelSide = 2.0f;
+            s.bevelTop = 1.0f;
+            s.bevelBottom = 4.0f;
+            break;
+        case 10: // 复古米白
+            s.radius = 6;
+            s.insetY = 2;
+            s.borderWidth = 1;
+            s.bevel = TRUE;
+            s.side = Color(255, 118, 106, 86);
+            s.top = Color(255, 247, 241, 226);
+            s.bottom = Color(255, 214, 204, 182);
+            s.border = Color(255, 150, 138, 116);
+            s.highlight = Color(255, 255, 253, 242);
+            s.text = Color(255, 70, 58, 42);
+            s.bevelSide = 2.0f;
+            s.bevelTop = 1.0f;
+            s.bevelBottom = 4.0f;
+            break;
+        case 11: // 金属蓝
+            s.radius = 7;
+            s.insetY = 2;
+            s.borderWidth = 1;
+            s.bevel = TRUE;
+            s.side = Color(255, 24, 48, 84);
+            s.top = Color(255, 128, 186, 238);
+            s.bottom = Color(255, 44, 92, 156);
+            s.border = Color(255, 20, 44, 80);
+            s.highlight = Color(255, 205, 232, 255);
+            s.text = Color(255, 255, 255, 255);
+            s.bevelSide = 2.0f;
+            s.bevelTop = 1.0f;
+            s.bevelBottom = 4.0f;
+            break;
+        case 12: // 糖果
+            s.radius = 9;
+            s.insetY = 2;
+            s.borderWidth = 1;
+            s.bevel = TRUE;
+            s.side = Color(255, 176, 64, 116);
+            s.top = Color(255, 255, 186, 214);
+            s.bottom = Color(255, 226, 92, 150);
+            s.border = Color(255, 160, 54, 104);
+            s.highlight = Color(255, 255, 245, 250);
+            s.text = Color(255, 255, 255, 255);
+            s.bevelSide = 2.0f;
+            s.bevelTop = 1.0f;
+            s.bevelBottom = 5.0f;
+            break;
         default:
             break;
+    }
+    if(keyCap3D && !s.bevel && keyCapStyle != 0) {
+        s.bevel = TRUE;
+        s.bevelSide = 2.0f;
+        s.bevelTop = 1.0f;
+        s.bevelBottom = 5.0f;
+        s.side = capDarkenColor(s.bottom, 0.45f);
+        s.highlight = capLightenColor(s.top, 0.7f);
     }
     return s;
 }
@@ -1001,7 +1117,9 @@ static void drawTicker() {
             continue;
         }
         const Font* tf = tickerFontFor(keyLabels[i].text, keyLabels[i].length);
-        BOOL isCap = keyIconStyle && tickerIsKeycap(keyLabels[i].text, keyLabels[i].length);
+        // In keycap mode every visible chunk gets a cap, so the 3D styles
+        // also apply to normal typed text (not just special keys).
+        BOOL isCap = keyIconStyle != 0;
         if(isCap) {
             TickerCapStyle cs = getTickerCapStyle();
             RectF cap(xs[i] + 1, band.Y + cs.insetY, ws[i] - 2, band.Height - 2*cs.insetY);
@@ -1040,21 +1158,74 @@ static void drawTicker() {
             Color bottom((BYTE)(cs.bottom.GetA()*r), cs.bottom.GetR(), cs.bottom.GetG(), cs.bottom.GetB());
             Color border((BYTE)(cs.border.GetA()*r), cs.border.GetR(), cs.border.GetG(), cs.border.GetB());
             Color textCol((BYTE)(cs.text.GetA()*r), cs.text.GetR(), cs.text.GetG(), cs.text.GetB());
-            LinearGradientBrush grad(PointF(cap.X, cap.Y), PointF(cap.X, cap.Y + cap.Height), top, bottom);
+
+            RectF face = cap;
+            if(cs.bevel) {
+                face.X = cap.X + cs.bevelSide;
+                face.Y = cap.Y + cs.bevelTop;
+                face.Width = cap.Width - 2*cs.bevelSide;
+                face.Height = cap.Height - cs.bevelTop - cs.bevelBottom;
+                if(face.Width < 4) {
+                    face.Width = 4;
+                }
+                if(face.Height < 4) {
+                    face.Height = 4;
+                }
+                // key skirt (the visible side of the keycap)
+                Color sideCol((BYTE)(cs.side.GetA()*r), cs.side.GetR(), cs.side.GetG(), cs.side.GetB());
+                SolidBrush sideBrush(sideCol);
+                Pen sidePen(border, (REAL)cs.borderWidth);
+                drawLabelFrame(gCanvas, &sidePen, &sideBrush, cap, radius);
+            }
+            REAL faceRadius = radius - (cs.bevel ? cs.bevelSide : 0);
+            if(faceRadius < 2) {
+                faceRadius = 2;
+            }
+            if(faceRadius > face.Width/2) {
+                faceRadius = face.Width/2;
+            }
+            if(faceRadius > face.Height/2) {
+                faceRadius = face.Height/2;
+            }
+            LinearGradientBrush grad(PointF(face.X, face.Y), PointF(face.X, face.Y + face.Height), top, bottom);
             Pen capPen(border, (REAL)cs.borderWidth);
-            drawLabelFrame(gCanvas, &capPen, &grad, cap, radius);
+            drawLabelFrame(gCanvas, &capPen, &grad, face, faceRadius);
+            if(cs.bevel) {
+                // bright top edge + faint left edge make the face look raised
+                Color hi((BYTE)(cs.highlight.GetA()*r), cs.highlight.GetR(), cs.highlight.GetG(), cs.highlight.GetB());
+                Pen hiPen(hi, 1.4f);
+                REAL hx0 = face.X + faceRadius * 0.7f;
+                REAL hx1 = face.X + face.Width - faceRadius * 0.7f;
+                if(hx1 > hx0) {
+                    gCanvas->DrawLine(&hiPen, hx0, face.Y + 1.3f, hx1, face.Y + 1.3f);
+                }
+                if(face.Height > 2*faceRadius + 2) {
+                    Pen leftPen(hi, 1.0f);
+                    gCanvas->DrawLine(&leftPen, face.X + 1.2f, face.Y + faceRadius,
+                            face.X + 1.2f, face.Y + face.Height - faceRadius);
+                }
+                // dark contact edge under the raised face
+                Color lo = capDarkenColor(border, 0.35f);
+                Pen loPen(Color((BYTE)(lo.GetA()*r), lo.GetR(), lo.GetG(), lo.GetB()), 1.0f);
+                REAL lx0 = face.X + faceRadius * 0.7f;
+                REAL lx1 = face.X + face.Width - faceRadius * 0.7f;
+                if(lx1 > lx0) {
+                    gCanvas->DrawLine(&loPen, lx0, face.Y + face.Height - 1.2f,
+                            lx1, face.Y + face.Height - 1.2f);
+                }
+            }
 
             if(mouseKind) {
-                drawMouseGlyph(gCanvas, cap, mouseKind, r, textCol);
+                drawMouseGlyph(gCanvas, face, mouseKind, r, textCol);
             } else {
                 RectF box;
                 gCanvas->MeasureString(keyLabels[i].text, (INT)vis, tf, PointF(0, 0), &box);
                 SolidBrush capText(textCol);
                 // Clip to the cap so a font/height mismatch can never leak
                 // glyphs outside the keycap.
-                gCanvas->SetClip(cap);
+                gCanvas->SetClip(face);
                 gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
-                        PointF(cap.X + (cap.Width - box.Width)/2, cap.Y + (cap.Height - box.Height)/2),
+                        PointF(face.X + (face.Width - box.Width)/2, face.Y + (face.Height - box.Height)/2),
                         &capText);
                 gCanvas->ResetClip();
             }
@@ -1607,6 +1778,7 @@ void saveSettings() {
     writeSettingInt(L"tickerWidthPercent", tickerWidthPercent);
     writeSettingInt(L"keyIconStyle", keyIconStyle);
     writeSettingInt(L"keyCapStyle", keyCapStyle);
+    writeSettingInt(L"keyCap3D", keyCap3D);
     writeSettingInt(L"soundEnabled", soundEnabled);
     WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
@@ -1682,10 +1854,11 @@ void loadSettings() {
     }
     int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 0, iniFile);
     keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 1 : 0, iniFile);
-    if(keyCapStyle < 0 || keyCapStyle > 7) {
+    if(keyCapStyle < 0 || keyCapStyle > 12) {
         keyCapStyle = 0;
     }
     keyIconStyle = keyCapStyle ? 1 : 0;
+    keyCap3D = GetPrivateProfileInt(L"KeyCastOW", L"keyCap3D", 1, iniFile) ? TRUE : FALSE;
     soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
     GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"Bird", soundThemeName, 64, iniFile);
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
@@ -1752,6 +1925,8 @@ void renderSettingsData(HWND hwndDlg) {
                 MAKEWORD((BYTE)tcKey, hkFlags), 0);
     }
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE), keyCapStyle);
+    CheckDlgButton(hwndDlg, IDC_KEYCAP3D, keyCap3D ? BST_CHECKED : BST_UNCHECKED);
+    syncKeyCap3DControl(hwndDlg);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR), tickerDirection);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
     swprintf(tmp, 256, L"%d", tickerWidthPercent);
@@ -1788,6 +1963,98 @@ void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
 }
 DWORD previewTime = 0;
 #define PREVIEWTIMER_INTERVAL 5
+// Returns the cap style for a given combo selection without disturbing the
+// live ticker settings.
+static TickerCapStyle getTickerCapStyleFor(int style, BOOL use3D) {
+    int savedStyle = keyCapStyle;
+    BOOL saved3D = keyCap3D;
+    LabelSettings savedSettings = labelSettings;
+    keyCapStyle = style;
+    keyCap3D = use3D;
+    labelSettings = previewLabelSettings;
+    TickerCapStyle cs = getTickerCapStyle();
+    keyCapStyle = savedStyle;
+    keyCap3D = saved3D;
+    labelSettings = savedSettings;
+    return cs;
+}
+static void drawPreviewCap(Graphics* g, RectF cap, const TickerCapStyle& cs, REAL r, const Font* font, LPCWSTR text) {
+    REAL radius = cs.radius;
+    if(radius > cap.Width/2) {
+        radius = cap.Width/2;
+    }
+    if(radius > cap.Height/2) {
+        radius = cap.Height/2;
+    }
+    RectF sh(cap.X, cap.Y + 2, cap.Width, cap.Height);
+    SolidBrush shBrush(Color((int)(r*70), 0, 0, 0));
+    Pen shPen(Color((int)(r*70), 0, 0, 0), 1.0f);
+    drawLabelFrame(g, &shPen, &shBrush, sh, radius);
+
+    Color top((BYTE)(cs.top.GetA()*r), cs.top.GetR(), cs.top.GetG(), cs.top.GetB());
+    Color bottom((BYTE)(cs.bottom.GetA()*r), cs.bottom.GetR(), cs.bottom.GetG(), cs.bottom.GetB());
+    Color border((BYTE)(cs.border.GetA()*r), cs.border.GetR(), cs.border.GetG(), cs.border.GetB());
+    Color textCol((BYTE)(cs.text.GetA()*r), cs.text.GetR(), cs.text.GetG(), cs.text.GetB());
+
+    RectF face = cap;
+    if(cs.bevel) {
+        face.X = cap.X + cs.bevelSide;
+        face.Y = cap.Y + cs.bevelTop;
+        face.Width = cap.Width - 2*cs.bevelSide;
+        face.Height = cap.Height - cs.bevelTop - cs.bevelBottom;
+        if(face.Width < 4) {
+            face.Width = 4;
+        }
+        if(face.Height < 4) {
+            face.Height = 4;
+        }
+        Color sideCol((BYTE)(cs.side.GetA()*r), cs.side.GetR(), cs.side.GetG(), cs.side.GetB());
+        SolidBrush sideBrush(sideCol);
+        Pen sidePen(border, (REAL)cs.borderWidth);
+        drawLabelFrame(g, &sidePen, &sideBrush, cap, radius);
+    }
+    REAL faceRadius = radius - (cs.bevel ? cs.bevelSide : 0);
+    if(faceRadius < 2) {
+        faceRadius = 2;
+    }
+    if(faceRadius > face.Width/2) {
+        faceRadius = face.Width/2;
+    }
+    if(faceRadius > face.Height/2) {
+        faceRadius = face.Height/2;
+    }
+    LinearGradientBrush grad(PointF(face.X, face.Y), PointF(face.X, face.Y + face.Height), top, bottom);
+    Pen capPen(border, (REAL)cs.borderWidth);
+    drawLabelFrame(g, &capPen, &grad, face, faceRadius);
+    if(cs.bevel) {
+        Color hi((BYTE)(cs.highlight.GetA()*r), cs.highlight.GetR(), cs.highlight.GetG(), cs.highlight.GetB());
+        Pen hiPen(hi, 1.4f);
+        REAL hx0 = face.X + faceRadius * 0.7f;
+        REAL hx1 = face.X + face.Width - faceRadius * 0.7f;
+        if(hx1 > hx0) {
+            g->DrawLine(&hiPen, hx0, face.Y + 1.3f, hx1, face.Y + 1.3f);
+        }
+        if(face.Height > 2*faceRadius + 2) {
+            Pen leftPen(hi, 1.0f);
+            g->DrawLine(&leftPen, face.X + 1.2f, face.Y + faceRadius,
+                    face.X + 1.2f, face.Y + face.Height - faceRadius);
+        }
+        Color lo = capDarkenColor(border, 0.35f);
+        Pen loPen(Color((BYTE)(lo.GetA()*r), lo.GetR(), lo.GetG(), lo.GetB()), 1.0f);
+        if(hx1 > hx0) {
+            g->DrawLine(&loPen, hx0, face.Y + face.Height - 1.2f, hx1, face.Y + face.Height - 1.2f);
+        }
+    }
+    int len = (int)wcslen(text);
+    RectF box;
+    g->MeasureString(text, len, font, PointF(0, 0), &box);
+    SolidBrush tbrush(textCol);
+    g->SetClip(face);
+    g->DrawString(text, len, font,
+            PointF(face.X + (face.Width - box.Width)/2, face.Y + (face.Height - box.Height)/2),
+            &tbrush);
+    g->ResetClip();
+}
 static void previewLabel() {
     RECT rt = {12, 58, 222, 238};
 
@@ -1832,12 +2099,24 @@ static void previewLabel() {
     origin.X = rc.X;
     origin.Y = rc.Y;
 
-    int bgAlpha = (int)(r*previewLabelSettings.bgOpacity), textAlpha = (int)(r*previewLabelSettings.textOpacity), borderAlpha = (int)(r*previewLabelSettings.borderOpacity);
-    Pen penPlus(Color::Color(BR(borderAlpha, previewLabelSettings.borderColor)), previewLabelSettings.borderSize+0.0f);
-    SolidBrush brushPlus(Color::Color(BR(bgAlpha, previewLabelSettings.bgColor)));
-    drawLabelFrame(&g, &penPlus, &brushPlus, rc, (REAL)previewLabelSettings.cornerSize);
-    SolidBrush textBrushPlus(Color(BR(textAlpha, previewLabelSettings.textColor)));
-    g.DrawString(text, wcslen(text), &font, origin, &textBrushPlus);
+    int style = ComboBox_GetCurSel(GetDlgItem(hDlgSettings, IDC_KEYICONSTYLE));
+    if(style > 0) {
+        BOOL use3D = (BST_CHECKED == IsDlgButtonChecked(hDlgSettings, IDC_KEYCAP3D));
+        TickerCapStyle cs = getTickerCapStyleFor(style, use3D);
+        REAL pad = (REAL)previewLabelSettings.borderSize;
+        if(pad < 6) {
+            pad = 6;
+        }
+        RectF cap(rc.X - pad, rc.Y - pad, rc.Width + 2*pad, rc.Height + 2*pad);
+        drawPreviewCap(&g, cap, cs, (REAL)r, &font, text);
+    } else {
+        int bgAlpha = (int)(r*previewLabelSettings.bgOpacity), textAlpha = (int)(r*previewLabelSettings.textOpacity), borderAlpha = (int)(r*previewLabelSettings.borderOpacity);
+        Pen penPlus(Color::Color(BR(borderAlpha, previewLabelSettings.borderColor)), previewLabelSettings.borderSize+0.0f);
+        SolidBrush brushPlus(Color::Color(BR(bgAlpha, previewLabelSettings.bgColor)));
+        drawLabelFrame(&g, &penPlus, &brushPlus, rc, (REAL)previewLabelSettings.cornerSize);
+        SolidBrush textBrushPlus(Color(BR(textAlpha, previewLabelSettings.textColor)));
+        g.DrawString(text, wcslen(text), &font, origin, &textBrushPlus);
+    }
     BitBlt(hdc, rt.left, rt.top, rtWidth, rtHeight, memDC, 0,0, SRCCOPY);
     DeleteDC(memDC);
     DeleteObject(memBitmap);
@@ -1854,9 +2133,13 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
             {
                 renderSettingsData(hwndDlg);
                 GetWindowRect(hwndDlg, &settingsDlgRect);
-                SetWindowPos(hwndDlg, 0,
-                        desktopRect.right - desktopRect.left - settingsDlgRect.right + settingsDlgRect.left,
-                        desktopRect.bottom - desktopRect.top - settingsDlgRect.bottom + settingsDlgRect.top, 0, 0, SWP_NOSIZE);
+                {
+                    int dw = settingsDlgRect.right - settingsDlgRect.left;
+                    int dh = settingsDlgRect.bottom - settingsDlgRect.top;
+                    int x = desktopRect.left + ((desktopRect.right - desktopRect.left) - dw)/2;
+                    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - dh)/2;
+                    SetWindowPos(hwndDlg, 0, x, y, 0, 0, SWP_NOSIZE);
+                }
                 GetWindowRect(hwndDlg, &settingsDlgRect);
                 CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
                 CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
@@ -1873,7 +2156,13 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 ComboBox_InsertString(hStyle, 5, L"苹果键帽");
                 ComboBox_InsertString(hStyle, 6, L"霓虹键帽");
                 ComboBox_InsertString(hStyle, 7, L"自定义");
+                ComboBox_InsertString(hStyle, 8, L"立体灰");
+                ComboBox_InsertString(hStyle, 9, L"立体黑");
+                ComboBox_InsertString(hStyle, 10, L"复古米白");
+                ComboBox_InsertString(hStyle, 11, L"金属蓝");
+                ComboBox_InsertString(hStyle, 12, L"糖果立体");
                 ComboBox_SetCurSel(hStyle, keyCapStyle);
+                syncKeyCap3DControl(hwndDlg);
                 HWND hDir = GetDlgItem(hwndDlg, IDC_TICKERDIR);
                 ComboBox_ResetContent(hDir);
                 ComboBox_InsertString(hDir, 0, L"从右侧");
@@ -1904,6 +2193,11 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_COMMAND:
             switch (LOWORD(wParam))
             {
+                case IDC_KEYICONSTYLE:
+                    if(HIWORD(wParam) == CBN_SELCHANGE) {
+                        syncKeyCap3DControl(hwndDlg);
+                    }
+                    return TRUE;
                 case IDC_TEXTFONT:
                     {
                         CHOOSEFONT cf ;
@@ -2010,10 +2304,11 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         }
                     }
                     keyCapStyle = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE));
-                    if(keyCapStyle < 0 || keyCapStyle > 7) {
+                    if(keyCapStyle < 0 || keyCapStyle > 12) {
                         keyCapStyle = 0;
                     }
                     keyIconStyle = keyCapStyle ? 1 : 0;
+                    keyCap3D = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYCAP3D));
                     tickerDirection = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR));
                     if(tickerDirection < 0 || tickerDirection > 1) {
                         tickerDirection = 0;
@@ -2100,8 +2395,7 @@ static void postPreviewTick() {
     }
 }
 
-// Places the settings window above the bottom ticker so the topmost ticker
-// never covers the dialog (and its OK/Cancel buttons).
+// Centers the settings window on the work area.
 static void positionSettingsDialog() {
     if(!hDlgSettings) {
         return;
@@ -2110,17 +2404,13 @@ static void positionSettingsDialog() {
     GetWindowRect(hDlgSettings, &rt);
     int w = rt.right - rt.left;
     int h = rt.bottom - rt.top;
-    int bottom = desktopRect.bottom;
-    if(tickerMode && tickerVertical == 0) {
-        bottom -= (int)(tickerLabelHeight + TICKER_BOTTOM_MARGIN + 8);
-    }
-    int x = desktopRect.right - w;
-    int y = bottom - h;
-    if(y < desktopRect.top) {
-        y = desktopRect.top;
-    }
+    int x = desktopRect.left + ((desktopRect.right - desktopRect.left) - w) / 2;
+    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - h) / 2;
     if(x < desktopRect.left) {
         x = desktopRect.left;
+    }
+    if(y < desktopRect.top) {
+        y = desktopRect.top;
     }
     SetWindowPos(hDlgSettings, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
