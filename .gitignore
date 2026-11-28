@@ -1,0 +1,21 @@
+# Build output
+/Release/
+/keycastow/
+*.user
+*.sdf
+*.ipch
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.lib
+*.res
+*.idb
+*.iobj
+*.ipdb
+*.tlog
+*.lastbuildstate
+
+# Local runtime files
+*.ini
+MiniDump.dmp

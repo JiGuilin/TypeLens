@@ -1,4 +1,4 @@
-// Copyright © 2014 Brook Hong. All Rights Reserved.
+﻿// Copyright © 2014 Brook Hong. All Rights Reserved.
 //
 
 // msbuild /p:platform=win32 /p:Configuration=Release
@@ -30,11 +30,13 @@ struct KeyLabel {
     RectF rect;
     WCHAR *text;
     DWORD length;
+    DWORD reveal;
     int time;
     BOOL fade;
     KeyLabel() {
         text = textBuffer;
         length = 0;
+        reveal = 0;
     }
 };
 
@@ -60,6 +62,18 @@ int alignment = 1;
 BOOL onlyCommandKeys = FALSE;
 BOOL positioning = FALSE;
 BOOL draggableLabel = FALSE;
+
+// Bottom ticker layout: a single line anchored just above the taskbar.
+// Text is right aligned so it grows from the right edge towards the left,
+// a progress bar under it shows how full the line is, and new characters
+// are revealed one by one (typewriter effect).
+#define TICKER_MARGIN        24
+#define TICKER_BOTTOM_MARGIN 12
+#define TICKER_BAR_HEIGHT    4
+#define TICKER_BAR_GAP       6
+BOOL tickerMode = TRUE;
+REAL tickerLabelHeight = 0;
+
 UINT tcModifiers = MOD_ALT;
 UINT tcKey = 0x42;      // 0x42 is 'b'
 Color clearColor(0, 127, 127, 127);
@@ -197,7 +211,30 @@ void updateLayeredWindow(HWND hwnd) {
     ReleaseDC(hwnd, hdc);
     gCanvas->ReleaseHDC(hdcBuf);
 }
+static void tickerBandRect(RectF &band) {
+    band.X = (REAL)TICKER_MARGIN;
+    band.Width = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
+    if(tickerLabelHeight > 0) {
+        band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN - TICKER_BAR_HEIGHT - TICKER_BAR_GAP);
+        band.Height = tickerLabelHeight;
+    } else {
+        band.Y = (REAL)(canvasSize.cy - 1);
+        band.Height = 1;
+    }
+}
 void eraseLabel(int i) {
+    if(tickerMode) {
+        RectF band;
+        tickerBandRect(band);
+        REAL pad = (REAL)labelSettings.borderSize + 1;
+        RectF rc(band.X - pad, band.Y - pad,
+                band.Width + 2*pad,
+                band.Height + TICKER_BAR_GAP + TICKER_BAR_HEIGHT + 2*pad);
+        gCanvas->SetClip(rc);
+        gCanvas->Clear(clearColor);
+        gCanvas->ResetClip();
+        return;
+    }
     RectF &rt = keyLabels[i].rect;
     RectF rc(rt.X-labelSettings.borderSize, rt.Y-labelSettings.borderSize, rt.Width+2*labelSettings.borderSize+1, rt.Height+2*labelSettings.borderSize+1);
     gCanvas->SetClip(rc);
@@ -224,6 +261,52 @@ void drawLabelFrame(Graphics* g, const Pen* pen, const Brush* brush, RectF &rc, 
 #define BR(alpha, bgr) (alpha<<24|bgr>>16|(bgr&0x0000ff00)|(bgr&0x000000ff)<<16)
 void updateLabel(int i) {
     eraseLabel(i);
+
+    if(tickerMode) {
+        RectF band;
+        tickerBandRect(band);
+        REAL r = 1.0f*keyLabels[i].time/labelSettings.fadeDuration;
+        r = (r > 1.0f) ? 1.0f : r;
+        int bgAlpha = (int)(r*labelSettings.bgOpacity);
+        int textAlpha = (int)(r*labelSettings.textOpacity);
+        int borderAlpha = (int)(r*labelSettings.borderOpacity);
+
+        if(keyLabels[i].length > 0) {
+            Pen penPlus(Color::Color(BR(borderAlpha, labelSettings.borderColor)), labelSettings.borderSize+0.0f);
+            SolidBrush brushPlus(Color::Color(BR(bgAlpha, labelSettings.bgColor)));
+            drawLabelFrame(gCanvas, &penPlus, &brushPlus, band, (REAL)labelSettings.cornerSize);
+        }
+
+        DWORD vis = (keyLabels[i].reveal < keyLabels[i].length) ? keyLabels[i].reveal : keyLabels[i].length;
+        REAL textWidth = 0;
+        if(vis > 0) {
+            RectF box;
+            gCanvas->MeasureString(keyLabels[i].text, (INT)vis, fontPlus, PointF(0, 0), &box);
+            textWidth = box.Width;
+            REAL tx = band.X + band.Width - labelSettings.borderSize - box.Width;
+            REAL ty = band.Y + (band.Height - box.Height)/2;
+            SolidBrush textBrushPlus(Color(BR(textAlpha, labelSettings.textColor)));
+            gCanvas->DrawString(keyLabels[i].text, (INT)vis, fontPlus, PointF(tx, ty), &textBrushPlus);
+        }
+
+        REAL trackX = band.X + labelSettings.borderSize;
+        REAL trackW = band.Width - 2*labelSettings.borderSize;
+        if(trackW > 0) {
+            REAL barY = band.Y + band.Height + TICKER_BAR_GAP;
+            SolidBrush trackBrush(Color::Color(BR((int)(r*70), labelSettings.bgColor)));
+            gCanvas->FillRectangle(&trackBrush, trackX, barY, trackW, (REAL)TICKER_BAR_HEIGHT);
+            REAL ratio = textWidth / trackW;
+            if(ratio > 1.0f) {
+                ratio = 1.0f;
+            }
+            REAL fillW = trackW * ratio;
+            if(fillW > 0) {
+                SolidBrush fillBrush(Color::Color(BR(borderAlpha, labelSettings.borderColor)));
+                gCanvas->FillRectangle(&fillBrush, trackX + trackW - fillW, barY, fillW, (REAL)TICKER_BAR_HEIGHT);
+            }
+        }
+        return;
+    }
 
     if(keyLabels[i].length > 0) {
         RectF &rc = keyLabels[i].rect;
@@ -280,6 +363,15 @@ static void startFade() {
 
     for(i = 0; i < labelCount; i++) {
         RectF &rt = keyLabels[i].rect;
+        if(tickerMode && keyLabels[i].reveal < keyLabels[i].length) {
+            // typewriter effect: reveal one more character on every tick and
+            // keep the label alive until the whole line has been typed out
+            keyLabels[i].reveal++;
+            keyLabels[i].time = labelSettings.lingerTime+labelSettings.fadeDuration;
+            updateLabel(i);
+            dirty = TRUE;
+            continue;
+        }
         if(keyLabels[i].time > labelSettings.fadeDuration) {
             if(keyLabels[i].fade) {
                 keyLabels[i].time -= SHOWTIMER_INTERVAL;
@@ -320,6 +412,26 @@ bool outOfLine(LPCWSTR text) {
     bool out = cx >= canvasSize.cx;
     return out;
 }
+// Returns TRUE when appending text would push the ticker line past its left
+// edge (or past the end of the text buffer).
+static BOOL tickerOverflow(LPCWSTR text) {
+    KeyLabel &kl = keyLabels[0];
+    if(kl.length == 0) {
+        return FALSE;
+    }
+    size_t addLen = wcslen(text);
+    if(kl.text + kl.length + addLen + 1 >= textBufferEnd) {
+        return TRUE;
+    }
+    REAL avail = (REAL)(canvasSize.cx - 2*TICKER_MARGIN - 2*labelSettings.borderSize);
+    if(avail <= 0) {
+        return TRUE;
+    }
+    RectF oldBox, newBox;
+    gCanvas->MeasureString(kl.text, (INT)kl.length, fontPlus, PointF(0, 0), &oldBox);
+    gCanvas->MeasureString(text, (INT)addLen, fontPlus, PointF(0, 0), &newBox);
+    return (oldBox.Width + newBox.Width) > avail;
+}
 /*
  * behavior 0: append text to last label
  * behavior 1: create a new label with text
@@ -339,12 +451,32 @@ void showText(LPCWSTR text, int behavior = 0) {
 #endif
 
     DWORD i;
-    if (behavior == 2) {
-        wcscpy_s(keyLabels[labelCount-1].text, textBufferEnd-keyLabels[labelCount-1].text, text);
-        keyLabels[labelCount-1].length = newLen;
-    } else if (behavior == 3) {
+    if (behavior == 3) {
         wcscpy_s(deferredLabel, 64, text);
         deferredTime = 120;
+    } else if (tickerMode) {
+        KeyLabel &kl = keyLabels[0];
+        BOOL reset = (behavior == 2) || (kl.time <= 0) || (kl.length == 0) || tickerOverflow(text);
+        if (!reset) {
+            LPWSTR tail = kl.text + kl.length;
+            if (tail + newLen + 1 >= textBufferEnd) {
+                reset = TRUE;
+            } else {
+                wcscpy_s(tail, (size_t)(textBufferEnd - tail), text);
+                kl.length += (DWORD)newLen;
+            }
+        }
+        if (reset) {
+            if (kl.text + newLen + 1 >= textBufferEnd) {
+                kl.text = textBuffer;
+            }
+            wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
+            kl.length = (DWORD)newLen;
+            kl.reveal = 0;
+        }
+    } else if (behavior == 2) {
+        wcscpy_s(keyLabels[labelCount-1].text, textBufferEnd-keyLabels[labelCount-1].text, text);
+        keyLabels[labelCount-1].length = newLen;
     } else if (behavior == 1 || (newStrokeCount <= 0) || outOfLine(text)) {
         for (i = 1; i < labelCount; i++) {
             if(keyLabels[i].time > 0) {
@@ -433,6 +565,27 @@ void prepareLabels() {
     }
     fontPlus = new Font(hdc, hlabelFont);
     ReleaseDC(hMainWnd, hdc);
+
+    if(tickerMode) {
+        RectF box;
+        gCanvas->MeasureString(L"Ay", 2, fontPlus, PointF(0, 0), &box);
+        tickerLabelHeight = box.Height + 2*labelSettings.borderSize;
+        labelCount = 1;
+        keyLabels[0].rect.X = (REAL)TICKER_MARGIN;
+        keyLabels[0].rect.Height = tickerLabelHeight;
+        keyLabels[0].rect.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN - TICKER_BAR_HEIGHT - TICKER_BAR_GAP);
+        keyLabels[0].rect.Width = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
+        if(keyLabels[0].time > labelSettings.lingerTime+labelSettings.fadeDuration) {
+            keyLabels[0].time = labelSettings.lingerTime+labelSettings.fadeDuration;
+        }
+        gCanvas->Clear(clearColor);
+        if(keyLabels[0].time > 0) {
+            updateLabel(0);
+        }
+        stamp(hWndStamp, branding);
+        return;
+    }
+
     RectF box;
     PointF origin(0, 0);
     gCanvas->MeasureString(L"\u263b - KeyCastOW OFF", 16, fontPlus, origin, &box);
@@ -497,6 +650,10 @@ void positionOrigin(int action, POINT &pt) {
         showText(tmp, 2);
     } else {
         positioning = FALSE;
+        if(tickerMode) {
+            pt.x = desktopRect.right;
+            pt.y = desktopRect.bottom;
+        }
         deskOrigin.x = pt.x;
         deskOrigin.y = pt.y;
         updateCanvasSize(pt);
@@ -637,6 +794,11 @@ void loadSettings() {
     MONITORINFO mi;
     GetWorkAreaByOrigin(deskOrigin, mi);
     CopyMemory(&desktopRect, &mi.rcWork, sizeof(RECT));
+    if(tickerMode) {
+        // anchor the ticker to the bottom-right of the work area (above taskbar)
+        deskOrigin.x = desktopRect.right;
+        deskOrigin.y = desktopRect.bottom;
+    }
     MoveWindow(hMainWnd, desktopRect.left, desktopRect.top, 1, 1, TRUE);
     fixDeskOrigin();
     visibleShift = GetPrivateProfileInt(L"KeyCastOW", L"visibleShift", 0, iniFile);
@@ -806,10 +968,17 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         desktopRect.right - desktopRect.left - settingsDlgRect.right + settingsDlgRect.left,
                         desktopRect.bottom - desktopRect.top - settingsDlgRect.bottom + settingsDlgRect.top, 0, 0, SWP_NOSIZE);
                 GetWindowRect(hwndDlg, &settingsDlgRect);
-                CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] to display combination keys like [Alt + Tab].");
+                CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
                 HWND hCtrl = GetDlgItem(hwndDlg, IDC_ALIGNMENT);
-                ComboBox_InsertString(hCtrl, 0, L"Left");
-                ComboBox_InsertString(hCtrl, 1, L"Right");
+                ComboBox_ResetContent(hCtrl);
+                ComboBox_InsertString(hCtrl, 0, L"左");
+                ComboBox_InsertString(hCtrl, 1, L"右");
+                ComboBox_SetCurSel(hCtrl, alignment);
+                if(tickerMode) {
+                    // position is fixed above the taskbar in ticker mode
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_POSITION), FALSE);
+                    EnableWindow(hCtrl, FALSE);
+                }
             }
             return TRUE;
         case WM_NOTIFY:
@@ -926,7 +1095,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         tcKey = VkKeyScanEx(tmp[0], GetKeyboardLayout(0));
                         UnregisterHotKey(NULL, 1);
                         if (!RegisterHotKey( NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-                            MessageBox(NULL, L"Unable to register hotkey, you probably need go to settings to redefine your hotkey for toggle capturing.", L"Warning", MB_OK|MB_ICONWARNING);
+                            MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
                         }
                     }
                     prepareLabels();
@@ -995,16 +1164,16 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 nid.uFlags              = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                 nid.uCallbackMessage    = WM_TRAYMSG;
                 nid.hIcon = LoadIcon( hInstance, MAKEINTRESOURCE(IDI_ICON1));
-                lstrcpy( nid.szTip, L"KeyCast On Windows by brook hong" );
+                lstrcpy( nid.szTip, L"KeyCastOW 按键显示" );
                 Shell_NotifyIcon( NIM_ADD, &nid );
 
                 hPopMenu = CreatePopupMenu();
-                AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"&Settings..." );
-                AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"&Restore default settings" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"设置(&S)..." );
+                AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"恢复默认设置(&R)" );
 #ifdef _DEBUG
-                AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"Re&play" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"重放(&P)" );
 #endif
-                AppendMenu( hPopMenu, MF_STRING, MENU_EXIT,    L"E&xit" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_EXIT,    L"退出(&X)" );
                 SetMenuDefaultItem( hPopMenu, MENU_CONFIG, FALSE );
             }
             break;
@@ -1049,7 +1218,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         {
                             if(replayStatus == 1) {
                                 replayStatus = 2;
-                                ModifyMenu( hPopMenu, MENU_REPLAY, MF_STRING, MENU_REPLAY, L"Re&play");
+                                ModifyMenu( hPopMenu, MENU_REPLAY, MF_STRING, MENU_REPLAY, L"重放(&P)");
                             } else {
                                 OPENFILENAME ofn;
                                 ZeroMemory(&ofn, sizeof(OPENFILENAME));
@@ -1062,7 +1231,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                                 if(GetOpenFileName(&ofn)) {
                                     unsigned long id = 1;
                                     CreateThread(NULL,0,replay,recordFN,0,&id);
-                                    ModifyMenu( hPopMenu, MENU_REPLAY, MF_STRING, MENU_REPLAY, L"Stop re&play");
+                                    ModifyMenu( hPopMenu, MENU_REPLAY, MF_STRING, MENU_REPLAY, L"停止重放(&P)");
                                 }
                             }
                         }
@@ -1085,6 +1254,10 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 MONITORINFO mi;
                 GetWorkAreaByOrigin(deskOrigin, mi);
                 CopyMemory(&desktopRect, &mi.rcWork, sizeof(RECT));
+                if(tickerMode) {
+                    deskOrigin.x = desktopRect.right;
+                    deskOrigin.y = desktopRect.bottom;
+                }
                 MoveWindow(hMainWnd, desktopRect.left, desktopRect.top, 1, 1, TRUE);
                 fixDeskOrigin();
                 updateCanvasSize(deskOrigin);
@@ -1240,7 +1413,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
             NULL, NULL, hThisInst, NULL);
 
     if (!RegisterHotKey( NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-        MessageBox(NULL, L"Unable to register hotkey, you probably need go to settings to redefine your hotkey for toggle capturing.", L"Warning", MB_OK|MB_ICONWARNING);
+        MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
     }
     UpdateWindow(hMainWnd);
 
@@ -1265,13 +1438,13 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     while( GetMessage(&msg, NULL, 0, 0) )    {
         if (msg.message == WM_HOTKEY) {
             if(kbdhook) {
-                showText(L"\u263b - KeyCastOW OFF", 1);
+                showText(L"\u263b - KeyCastOW 已关闭", 1);
                 UnhookWindowsHookEx(kbdhook);
                 kbdhook = NULL;
                 UnhookWindowsHookEx(moshook);
                 moshook = NULL;
             } else {
-                showText(L"\u263b - KeyCastOW ON", 1);
+                showText(L"\u263b - KeyCastOW 已开启", 1);
                 kbdhook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, hInstance, NULL);
                 moshook = SetWindowsHookEx(WH_MOUSE_LL, LLMouseProc, hThisInst, 0);
             }

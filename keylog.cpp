@@ -1,4 +1,4 @@
-// Copyright © 2014 Brook Hong. All Rights Reserved.
+﻿// Copyright © 2014 Brook Hong. All Rights Reserved.
 //
 
 #include <stdio.h>
@@ -12,50 +12,50 @@ struct Key {
     LPCWSTR label;
 };
 struct Key specialKeys[] = {
-    {0x08, L"Backspace"},                 // back
+    {0x08, L"退格"},                 // back
     {0x09, L"Tab"},
-    {0x0C, L"Clear"},
-    {0x0D, L"Enter"},              // enter
+    {0x0C, L"清除"},
+    {0x0D, L"回车"},              // enter
     {0x10, L"Shift"},
-    {0x11, L"Control"},
-    {0x12, L"Menu"},
-    {0x13, L"Pause"},
-    {0x14, L"CapsLock"},
-    {0x15, L"Kana"},
+    {0x11, L"Ctrl"},
+    {0x12, L"Alt"},
+    {0x13, L"暂停"},
+    {0x14, L"大写锁定"},
+    {0x15, L"假名"},
     {0x17, L"Junja"},
     {0x18, L"Final"},
-    {0x19, L"Kanji"},
+    {0x19, L"汉字"},
     {0x1B, L"Esc"},               // escape
-    {0x1C, L"Convert"},
-    {0x1D, L"Nonconvert"},
-    {0x1E, L"Accept"},
-    {0x1F, L"ModeChange"},
-    {0x20, L"Space"},              // space
-    {0x21, L"PageUp"},
-    {0x22, L"PageDown"},
-    {0x23, L"End"},
-    {0x24, L"Home"},
+    {0x1C, L"转换"},
+    {0x1D, L"不转换"},
+    {0x1E, L"接受"},
+    {0x1F, L"模式切换"},
+    {0x20, L"空格"},              // space
+    {0x21, L"上一页"},
+    {0x22, L"下一页"},
+    {0x23, L"行尾"},
+    {0x24, L"行首"},
     {0x25, L"\u2190"},              // left
     {0x26, L"\u2191"},              // up
     {0x27, L"\u2192"},              // right
     {0x28, L"\u2193"},              // down
-    {0x29, L"Select"},
-    {0x2A, L"Print"},
-    {0x2B, L"Execute"},
-    {0x2C, L"Snapshot"},
-    {0x2D, L"Insert"},
-    {0x2E, L"Delete"},
-    {0x2F, L"Help"},
+    {0x29, L"选择"},
+    {0x2A, L"打印"},
+    {0x2B, L"执行"},
+    {0x2C, L"截图"},
+    {0x2D, L"插入"},
+    {0x2E, L"删除"},
+    {0x2F, L"帮助"},
     {0x5B, L"Win"},
     {0x5C, L"Win"},
-    {0x5D, L"Apps"},
-    {0x5F, L"Sleep"},
-    {0x6A, L"Multiply"},
-    {0x6B, L"Add"},
-    {0x6C, L"Separator"},
-    {0x6D, L"Subtract"},
-    {0x6E, L"Decimal"},
-    {0x6F, L"Divide"},
+    {0x5D, L"菜单"},
+    {0x5F, L"睡眠"},
+    {0x6A, L"乘"},
+    {0x6B, L"加"},
+    {0x6C, L"分隔符"},
+    {0x6D, L"减"},
+    {0x6E, L"小数点"},
+    {0x6F, L"除"},
     {0x70, L"F1"},
     {0x71, L"F2"},
     {0x72, L"F3"},
@@ -80,32 +80,32 @@ struct Key specialKeys[] = {
     {0x85, L"F22"},
     {0x86, L"F23"},
     {0x87, L"F24"},
-    {0x90, L"NumLock"},
-    {0x91, L"ScrollLock"},
+    {0x90, L"数字锁定"},
+    {0x91, L"滚动锁定"},
     {0xA0, L"Shift"},
     {0xA1, L"Shift"},
     {0xA2, L"Ctrl"},
     {0xA3, L"Ctrl"},
     {0xA4, L"Alt"},
     {0xA5, L"Alt"},
-    {0xA6, L"BrowserBack"},
-    {0xA7, L"BrowserForward"},
-    {0xA8, L"BrowserRefresh"},
-    {0xA9, L"BrowserStop"},
-    {0xAA, L"BrowserSearch"},
-    {0xAB, L"BrowserFavorites"},
-    {0xAC, L"BrowserHome"},
-    {0xAD, L"VolumeMute"},
-    {0xAE, L"VolumeDown"},
-    {0xAF, L"VolumeUp"},
-    {0xB0, L"MEDIA_NEXT_TRACK"},
-    {0xB1, L"MEDIA_PREV_TRACK"},
-    {0xB2, L"MEDIA_STOP"},
-    {0xB3, L"MEDIA_PLAY_PAUSE"},
-    {0xB4, L"LAUNCH_MAIL"},
-    {0xB5, L"LAUNCH_MEDIA_SELECT"},
-    {0xB6, L"LAUNCH_APP1"},
-    {0xB7, L"LAUNCH_APP2"},
+    {0xA6, L"浏览器后退"},
+    {0xA7, L"浏览器前进"},
+    {0xA8, L"浏览器刷新"},
+    {0xA9, L"浏览器停止"},
+    {0xAA, L"浏览器搜索"},
+    {0xAB, L"浏览器收藏"},
+    {0xAC, L"浏览器主页"},
+    {0xAD, L"静音"},
+    {0xAE, L"音量减"},
+    {0xAF, L"音量加"},
+    {0xB0, L"下一曲"},
+    {0xB1, L"上一曲"},
+    {0xB2, L"停止播放"},
+    {0xB3, L"播放/暂停"},
+    {0xB4, L"打开邮件"},
+    {0xB5, L"媒体选择"},
+    {0xB6, L"应用1"},
+    {0xB7, L"应用2"},
     {0xBA, L"OEM_1"},
     {0xBB, L"OEM_PLUS"},
     {0xBC, L"OEM_COMMA"},
@@ -135,31 +135,31 @@ struct Key specialKeys[] = {
 size_t nSpecialKeys = sizeof(specialKeys) / sizeof(Key);
 
 LPCWSTR mouseActions[] = {
-    L"MouseMove",
-    L"LButtonDown",
-    L"LButtonUp",
-    L"LButtonDBLCLK",
-    L"RButtonDown",
-    L"RButtonUp",
-    L"RButtonDBLCLK",
-    L"MButtonDown",
-    L"MButtonUp",
-    L"MButtonDBLCLK",
-    L"MouseWheel",
-    L"XButtonDown",
-    L"XButtonUp",
-    L"XButtonDBLCLK",
-    L"MouseHWheel"
+    L"鼠标移动",
+    L"左键按下",
+    L"左键松开",
+    L"左键双击",
+    L"右键按下",
+    L"右键松开",
+    L"右键双击",
+    L"中键按下",
+    L"中键松开",
+    L"中键双击",
+    L"滚轮",
+    L"侧键按下",
+    L"侧键松开",
+    L"侧键双击",
+    L"横向滚轮"
 };
 LPCWSTR mouseClicks[] = {
-    L"LClick",
-    L"RClick",
-    L"MClick"
+    L"左键",
+    L"右键",
+    L"中键"
 };
 LPCWSTR mouseDblClicks[] = {
-    L"LDblClick",
-    L"RDblClick",
-    L"MDblClick"
+    L"左键双击",
+    L"右键双击",
+    L"中键双击"
 };
 
 size_t nMouseActions = sizeof(mouseActions) / sizeof(LPCWSTR);
@@ -251,7 +251,7 @@ LPCWSTR getModSpecialKey(UINT vk, BOOL mod = FALSE) {
             swprintf(tmp, 64, L"Shift %c %s", comboChars[1], sk);
             sk= tmp;
         }
-        if(!mod && HIBYTE(sk[0]) == 0) {
+        if(!mod && wcslen(sk) > 1) {
             // if the special key is not used with modifierkey, and has not been replaced with visible symbol
             // then surround it with <>
             swprintf(modsk, 64, L"%s", sk);
@@ -395,7 +395,7 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
 
         if (!(ms->flags & LLMHF_INJECTED)) {
             if(idx == 10) {
-                swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"%sUp" : L"%sDown", mouseActions[idx]);
+                swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"%s上" : L"%s下", mouseActions[idx]);
             } else if(mergeMouseActions) {
                 switch (idx) {
                     case 1:
