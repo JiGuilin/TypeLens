@@ -19,3 +19,6 @@
 # Local runtime files
 *.ini
 MiniDump.dmp
+
+# Sound scheme manifests are shipped with the app (do not ignore)
+!sound/*/scheme.ini
