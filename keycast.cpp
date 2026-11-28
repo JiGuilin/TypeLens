@@ -84,6 +84,9 @@ int tickerWidthPercent = 100;
 int keyCapStyle = 0;
 // apply the raised/bevel look to the non-3D presets as well
 BOOL keyCap3D = TRUE;
+// draw keycap text with the user's label font/weight/colour instead of the
+// fixed keyboard legend font and preset text colours
+BOOL keyCapUseLabelFont = FALSE;
 // derived: non-zero means special keys / mouse actions are shown as icons
 int keyIconStyle = 0;
 
@@ -359,12 +362,39 @@ static void refreshSoundThemeCombo(HWND hwndDlg) {
         ComboBox_SetCurSel(hSound, sel);
     }
 }
-// The "3D effect" switch only matters for the non-3D presets (1..7). Hide it
-// for "text" (0) and for the dedicated 3D presets (8..12) where it does nothing.
+// The settings dialog keeps its own copy of the two keycap switches so that
+// flipping styles back and forth does not lose the user's choice and a
+// cancelled dialog leaves the live settings untouched.
+static BOOL dlgKeyCap3D = TRUE;
+static BOOL dlgKeyCapUseLabelFont = FALSE;
+
+// Keep the keycap switches in step with the selected style:
+//   text (0)      : 3D off and disabled, "follow font" forced on and disabled
+//   presets 1..7  : both switches editable
+//   presets 8..12 : dedicated 3D caps, so 3D is forced on and disabled
 static void syncKeyCap3DControl(HWND hwndDlg) {
     int style = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE));
-    BOOL show = (style >= 1 && style <= 7);
-    ShowWindow(GetDlgItem(hwndDlg, IDC_KEYCAP3D), show ? SW_SHOW : SW_HIDE);
+    HWND h3D = GetDlgItem(hwndDlg, IDC_KEYCAP3D);
+    HWND hFont = GetDlgItem(hwndDlg, IDC_KEYCAPFONT);
+
+    if(style >= 8) {
+        CheckDlgButton(hwndDlg, IDC_KEYCAP3D, BST_CHECKED);
+        EnableWindow(h3D, FALSE);
+    } else if(style >= 1) {
+        CheckDlgButton(hwndDlg, IDC_KEYCAP3D, dlgKeyCap3D ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(h3D, TRUE);
+    } else {
+        CheckDlgButton(hwndDlg, IDC_KEYCAP3D, BST_UNCHECKED);
+        EnableWindow(h3D, FALSE);
+    }
+
+    if(style == 0) {
+        CheckDlgButton(hwndDlg, IDC_KEYCAPFONT, BST_CHECKED);
+        EnableWindow(hFont, FALSE);
+    } else {
+        CheckDlgButton(hwndDlg, IDC_KEYCAPFONT, dlgKeyCapUseLabelFont ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(hFont, TRUE);
+    }
 }
 
 #define IDI_TRAY       100
@@ -773,6 +803,9 @@ static const Font* tickerFontFor(LPCWSTR text, DWORD len) {
         if(iconFontPlus && tickerNeedsIconFont(text, len)) {
             return iconFontPlus;
         }
+        if(keyCapUseLabelFont) {
+            return fontPlus;
+        }
         if(legendFontPlus) {
             return legendFontPlus;
         }
@@ -974,6 +1007,9 @@ static TickerCapStyle getTickerCapStyle() {
         s.bevelBottom = 5.0f;
         s.side = capDarkenColor(s.bottom, 0.45f);
         s.highlight = capLightenColor(s.top, 0.7f);
+    }
+    if(keyCapUseLabelFont) {
+        s.text = capColorRef(labelSettings.textColor, 255);
     }
     return s;
 }
@@ -1779,6 +1815,7 @@ void saveSettings() {
     writeSettingInt(L"keyIconStyle", keyIconStyle);
     writeSettingInt(L"keyCapStyle", keyCapStyle);
     writeSettingInt(L"keyCap3D", keyCap3D);
+    writeSettingInt(L"keyCapUseLabelFont", keyCapUseLabelFont);
     writeSettingInt(L"soundEnabled", soundEnabled);
     WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
@@ -1807,13 +1844,13 @@ void loadSettings() {
     labelSettings.fadeDuration = GetPrivateProfileInt(L"KeyCastOW", L"fadeDuration", 310, iniFile);
     labelSettings.bgColor = GetPrivateProfileInt(L"KeyCastOW", L"bgColor", RGB(75, 75, 75), iniFile);
     labelSettings.textColor = GetPrivateProfileInt(L"KeyCastOW", L"textColor", RGB(255, 255, 255), iniFile);
-    labelSettings.bgOpacity = GetPrivateProfileInt(L"KeyCastOW", L"bgOpacity", 200, iniFile);
+    labelSettings.bgOpacity = GetPrivateProfileInt(L"KeyCastOW", L"bgOpacity", 0, iniFile);
     labelSettings.textOpacity = GetPrivateProfileInt(L"KeyCastOW", L"textOpacity", 255, iniFile);
-    labelSettings.borderOpacity = GetPrivateProfileInt(L"KeyCastOW", L"borderOpacity", 200, iniFile);
-    labelSettings.borderColor = GetPrivateProfileInt(L"KeyCastOW", L"borderColor", RGB(0, 128, 255), iniFile);
-    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 8, iniFile);
-    labelSettings.cornerSize = GetPrivateProfileInt(L"KeyCastOW", L"cornerSize", 2, iniFile);
-    labelSpacing = GetPrivateProfileInt(L"KeyCastOW", L"labelSpacing", 1, iniFile);
+    labelSettings.borderOpacity = GetPrivateProfileInt(L"KeyCastOW", L"borderOpacity", 0, iniFile);
+    labelSettings.borderColor = GetPrivateProfileInt(L"KeyCastOW", L"borderColor", RGB(255, 255, 255), iniFile);
+    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 0, iniFile);
+    labelSettings.cornerSize = GetPrivateProfileInt(L"KeyCastOW", L"cornerSize", 0, iniFile);
+    labelSpacing = GetPrivateProfileInt(L"KeyCastOW", L"labelSpacing", 2, iniFile);
     maximumLines = GetPrivateProfileInt(L"KeyCastOW", L"maximumLines", 10, iniFile);
     if (maximumLines == 0) {
         maximumLines = 1;
@@ -1831,7 +1868,7 @@ void loadSettings() {
     MoveWindow(hMainWnd, desktopRect.left, desktopRect.top, 1, 1, TRUE);
     fixDeskOrigin();
     visibleShift = GetPrivateProfileInt(L"KeyCastOW", L"visibleShift", 0, iniFile);
-    visibleModifier = GetPrivateProfileInt(L"KeyCastOW", L"visibleModifier", 1, iniFile);
+    visibleModifier = GetPrivateProfileInt(L"KeyCastOW", L"visibleModifier", 0, iniFile);
     mouseCapturing = GetPrivateProfileInt(L"KeyCastOW", L"mouseCapturing", 1, iniFile);
     mouseCapturingMod = GetPrivateProfileInt(L"KeyCastOW", L"mouseCapturingMod", 0, iniFile);
     keyAutoRepeat = GetPrivateProfileInt(L"KeyCastOW", L"keyAutoRepeat", 1, iniFile);
@@ -1852,31 +1889,32 @@ void loadSettings() {
     if(tickerWidthPercent > 100) {
         tickerWidthPercent = 100;
     }
-    int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 0, iniFile);
-    keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 1 : 0, iniFile);
+    int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 1, iniFile);
+    keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 8 : 0, iniFile);
     if(keyCapStyle < 0 || keyCapStyle > 12) {
-        keyCapStyle = 0;
+        keyCapStyle = 8;
     }
     keyIconStyle = keyCapStyle ? 1 : 0;
     keyCap3D = GetPrivateProfileInt(L"KeyCastOW", L"keyCap3D", 1, iniFile) ? TRUE : FALSE;
+    keyCapUseLabelFont = GetPrivateProfileInt(L"KeyCastOW", L"keyCapUseLabelFont", 0, iniFile) ? TRUE : FALSE;
     soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
-    GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"Bird", soundThemeName, 64, iniFile);
+    GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"typewriter", soundThemeName, 64, iniFile);
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = FALSE; // the ticker is click-through now
     SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-    tcModifiers = GetPrivateProfileInt(L"KeyCastOW", L"tcModifiers", MOD_ALT, iniFile);
+    tcModifiers = GetPrivateProfileInt(L"KeyCastOW", L"tcModifiers", MOD_CONTROL | MOD_ALT, iniFile);
     tcKey = GetPrivateProfileInt(L"KeyCastOW", L"tcKey", 0x42, iniFile);
     branding[0] = L'\0'; // the on-screen hint text has been removed
     GetPrivateProfileString(L"KeyCastOW", L"comboChars", L"<->", comboChars, 4, iniFile);
     memset(&labelSettings.font, 0, sizeof(labelSettings.font));
-    labelSettings.font.lfCharSet = DEFAULT_CHARSET;
-    labelSettings.font.lfHeight = -37;
-    labelSettings.font.lfPitchAndFamily = DEFAULT_PITCH;
-    labelSettings.font.lfWeight  = FW_BLACK;
-    labelSettings.font.lfOutPrecision = OUT_DEFAULT_PRECIS;
-    labelSettings.font.lfClipPrecision = CLIP_DEFAULT_PRECIS;
-    labelSettings.font.lfQuality = ANTIALIASED_QUALITY;
-    wcscpy_s(labelSettings.font.lfFaceName, LF_FACESIZE, TEXT("Arial Black"));
+    labelSettings.font.lfCharSet = GB2312_CHARSET;
+    labelSettings.font.lfHeight = -29;
+    labelSettings.font.lfPitchAndFamily = VARIABLE_PITCH | FF_SWISS;
+    labelSettings.font.lfWeight = FW_NORMAL;
+    labelSettings.font.lfOutPrecision = OUT_STROKE_PRECIS;
+    labelSettings.font.lfClipPrecision = CLIP_STROKE_PRECIS;
+    labelSettings.font.lfQuality = DRAFT_QUALITY;
+    wcscpy_s(labelSettings.font.lfFaceName, LF_FACESIZE, TEXT("微软雅黑"));
     GetPrivateProfileStruct(L"KeyCastOW", L"labelFont", &labelSettings.font, sizeof(labelSettings.font), iniFile);
 }
 void renderSettingsData(HWND hwndDlg) {
@@ -1925,7 +1963,10 @@ void renderSettingsData(HWND hwndDlg) {
                 MAKEWORD((BYTE)tcKey, hkFlags), 0);
     }
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE), keyCapStyle);
+    dlgKeyCap3D = keyCap3D;
+    dlgKeyCapUseLabelFont = keyCapUseLabelFont;
     CheckDlgButton(hwndDlg, IDC_KEYCAP3D, keyCap3D ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_KEYCAPFONT, keyCapUseLabelFont ? BST_CHECKED : BST_UNCHECKED);
     syncKeyCap3DControl(hwndDlg);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR), tickerDirection);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
@@ -1965,16 +2006,19 @@ DWORD previewTime = 0;
 #define PREVIEWTIMER_INTERVAL 5
 // Returns the cap style for a given combo selection without disturbing the
 // live ticker settings.
-static TickerCapStyle getTickerCapStyleFor(int style, BOOL use3D) {
+static TickerCapStyle getTickerCapStyleFor(int style, BOOL use3D, BOOL useLabelFont) {
     int savedStyle = keyCapStyle;
     BOOL saved3D = keyCap3D;
+    BOOL savedFont = keyCapUseLabelFont;
     LabelSettings savedSettings = labelSettings;
     keyCapStyle = style;
     keyCap3D = use3D;
+    keyCapUseLabelFont = useLabelFont;
     labelSettings = previewLabelSettings;
     TickerCapStyle cs = getTickerCapStyle();
     keyCapStyle = savedStyle;
     keyCap3D = saved3D;
+    keyCapUseLabelFont = savedFont;
     labelSettings = savedSettings;
     return cs;
 }
@@ -2091,6 +2135,15 @@ static void previewLabel() {
     SelectObject(memDC, hFont);
     Font font(memDC, hFont);
 
+    // Mirror the ticker: keycap text uses the fixed keyboard legend font
+    // unless the user enabled "keycap text follows the font settings".
+    LOGFONT previewLegendFont = previewLabelSettings.font;
+    previewLegendFont.lfCharSet = DEFAULT_CHARSET;
+    previewLegendFont.lfWeight = FW_SEMIBOLD;
+    wcscpy_s(previewLegendFont.lfFaceName, LF_FACESIZE, L"Segoe UI");
+    HFONT hLegendFont = CreateFontIndirect(&previewLegendFont);
+    Font legendFont(memDC, hLegendFont);
+
     PointF origin(rc.X+previewLabelSettings.borderSize, rc.Y+previewLabelSettings.borderSize);
     g.MeasureString(text, 2, &font, origin, &rc);
 
@@ -2102,13 +2155,14 @@ static void previewLabel() {
     int style = ComboBox_GetCurSel(GetDlgItem(hDlgSettings, IDC_KEYICONSTYLE));
     if(style > 0) {
         BOOL use3D = (BST_CHECKED == IsDlgButtonChecked(hDlgSettings, IDC_KEYCAP3D));
-        TickerCapStyle cs = getTickerCapStyleFor(style, use3D);
+        BOOL useLabelFont = (BST_CHECKED == IsDlgButtonChecked(hDlgSettings, IDC_KEYCAPFONT));
+        TickerCapStyle cs = getTickerCapStyleFor(style, use3D, useLabelFont);
         REAL pad = (REAL)previewLabelSettings.borderSize;
         if(pad < 6) {
             pad = 6;
         }
         RectF cap(rc.X - pad, rc.Y - pad, rc.Width + 2*pad, rc.Height + 2*pad);
-        drawPreviewCap(&g, cap, cs, (REAL)r, &font, text);
+        drawPreviewCap(&g, cap, cs, (REAL)r, useLabelFont ? &font : &legendFont, text);
     } else {
         int bgAlpha = (int)(r*previewLabelSettings.bgOpacity), textAlpha = (int)(r*previewLabelSettings.textOpacity), borderAlpha = (int)(r*previewLabelSettings.borderOpacity);
         Pen penPlus(Color::Color(BR(borderAlpha, previewLabelSettings.borderColor)), previewLabelSettings.borderSize+0.0f);
@@ -2121,6 +2175,7 @@ static void previewLabel() {
     DeleteDC(memDC);
     DeleteObject(memBitmap);
     DeleteObject(hFont);
+    DeleteObject(hLegendFont);
     ReleaseDC(hDlgSettings, hdc);
 }
 
@@ -2146,6 +2201,8 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
                 CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置开关捕获快捷键（例如 Alt + B）。");
                 CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"输入 5-100，表示输入条占屏幕可用宽度的百分比。");
+                CreateToolTip(hwndDlg, IDC_KEYCAPFONT, L"勾选后键帽文字使用「选择字体」里的字体、粗细和「文字颜色」；不勾选则保持键盘印字效果。");
+                CreateToolTip(hwndDlg, IDC_KEYCAP3D, L"为键帽添加立体浮雕效果。立体键帽样式已内置立体效果，因此该开关会自动勾选并禁用。");
                 HWND hStyle = GetDlgItem(hwndDlg, IDC_KEYICONSTYLE);
                 ComboBox_ResetContent(hStyle);
                 ComboBox_InsertString(hStyle, 0, L"文本");
@@ -2197,6 +2254,14 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     if(HIWORD(wParam) == CBN_SELCHANGE) {
                         syncKeyCap3DControl(hwndDlg);
                     }
+                    return TRUE;
+                case IDC_KEYCAP3D:
+                    // Disabled switches never send BN_CLICKED, so this only
+                    // records edits that the user is actually allowed to make.
+                    dlgKeyCap3D = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYCAP3D));
+                    return TRUE;
+                case IDC_KEYCAPFONT:
+                    dlgKeyCapUseLabelFont = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYCAPFONT));
                     return TRUE;
                 case IDC_TEXTFONT:
                     {
@@ -2308,7 +2373,15 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         keyCapStyle = 0;
                     }
                     keyIconStyle = keyCapStyle ? 1 : 0;
-                    keyCap3D = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYCAP3D));
+                    // Only commit the switches for styles where they are editable.
+                    // For text the font switch is only a visual "always on"; for
+                    // the dedicated 3D presets the saved 3D choice is preserved.
+                    if(keyCapStyle >= 1 && keyCapStyle <= 7) {
+                        keyCap3D = dlgKeyCap3D;
+                    }
+                    if(keyCapStyle >= 1) {
+                        keyCapUseLabelFont = dlgKeyCapUseLabelFont;
+                    }
                     tickerDirection = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR));
                     if(tickerDirection < 0 || tickerDirection > 1) {
                         tickerDirection = 0;
