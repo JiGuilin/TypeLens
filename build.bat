@@ -62,6 +62,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if exist "%~dp0sound" (
+    xcopy /E /I /Y "%~dp0sound" "%~dp0%CONFIG%\sound" >nul
+)
+
 echo.
 echo [OK] Build succeeded: "%~dp0%CONFIG%\keycastow.exe"
 endlocal

@@ -10,7 +10,9 @@
 #include <Commctrl.h>
 #include <stdio.h>
 #include <DbgHelp.h>
+#include <mmsystem.h>
 #pragma comment(lib, "DbgHelp.lib")
+#pragma comment(lib, "winmm.lib")
 
 #include <gdiplus.h>
 using namespace Gdiplus;
@@ -78,6 +80,14 @@ int keyCapStyle = 0;
 // derived: non-zero means special keys / mouse actions are shown as icons
 int keyIconStyle = 0;
 
+// Key press sound effects. Sound packs live in <exe dir>\sound\<theme>\ with
+// letter.wav / space.wav / enter.wav / backspace.wav / bell.wav.
+BOOL soundEnabled = FALSE;
+WCHAR soundThemeName[64] = L"Bird";
+#define MAX_SOUND_THEMES 64
+static WCHAR soundThemeList[MAX_SOUND_THEMES][64];
+static int soundThemeListCount = 0;
+
 UINT tcModifiers = MOD_ALT;
 UINT tcKey = 0x42;      // 0x42 is 'b'
 Color clearColor(0, 127, 127, 127);
@@ -107,6 +117,241 @@ Graphics * gCanvas = NULL;
 Font * fontPlus = NULL;
 Font * iconFontPlus = NULL;
 Font * legendFontPlus = NULL;
+
+static const WCHAR* soundRootDir() {
+    static WCHAR root[MAX_PATH] = L"";
+    if(root[0] == L'\0') {
+        WCHAR exe[MAX_PATH] = L"";
+        DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+        if(n == 0 || n >= MAX_PATH) {
+            return NULL;
+        }
+        WCHAR* slash = wcsrchr(exe, L'\\');
+        if(slash) {
+            *slash = L'\0';
+        }
+        swprintf_s(root, MAX_PATH, L"%s\\sound", exe);
+    }
+    return root;
+}
+static LPCWSTR soundDisplayName(LPCWSTR dir) {
+    static const struct { LPCWSTR dir, name; } map[] = {
+        {L"Bird", L"鸟鸣"}, {L"IncrediMail", L"邮件"}, {L"Kongfu", L"功夫"},
+        {L"Machine", L"机械"}, {L"Music", L"音乐"}, {L"Nature", L"自然"},
+        {L"QQ2", L"QQ"}, {L"Yahoo", L"雅虎"},
+        {L"bubble", L"气泡"}, {L"typewriter", L"打字机"},
+        {L"mechanical", L"机械键盘"}, {L"sword", L"刀剑"},
+        {L"Cherry_G80_3000", L"Cherry G80-3000"},
+        {L"Cherry_G80_3494", L"Cherry G80-3494"},
+        {L"drum", L"架子鼓"}, {L"starwars", L"星球大战"},
+        {L"piano", L"钢琴"}
+    };
+    for(size_t i = 0; i < sizeof(map)/sizeof(map[0]); i++) {
+        if(_wcsicmp(dir, map[i].dir) == 0) {
+            return map[i].name;
+        }
+    }
+    return dir;
+}
+// Discovers sound packs (sub folders of <exe>\sound containing letter.wav) so
+// users can drop in their own folder to extend the list.
+static void scanSoundThemes() {
+    soundThemeListCount = 0;
+    const WCHAR* root = soundRootDir();
+    if(!root) {
+        return;
+    }
+    WCHAR pattern[MAX_PATH];
+    swprintf_s(pattern, MAX_PATH, L"%s\\*", root);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if(h == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    do {
+        if(!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            continue;
+        }
+        if(wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
+            continue;
+        }
+        WCHAR probe[MAX_PATH];
+        swprintf_s(probe, MAX_PATH, L"%s\\%s\\scheme.ini", root, fd.cFileName);
+        if(GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) {
+            swprintf_s(probe, MAX_PATH, L"%s\\%s\\letter.wav", root, fd.cFileName);
+            if(GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) {
+                continue;
+            }
+        }
+        wcscpy_s(soundThemeList[soundThemeListCount], fd.cFileName);
+        soundThemeListCount++;
+        if(soundThemeListCount >= MAX_SOUND_THEMES) {
+            break;
+        }
+    } while(FindNextFileW(h, &fd));
+    FindClose(h);
+}
+static int soundThemeIndex(LPCWSTR name) {
+    for(int i = 0; i < soundThemeListCount; i++) {
+        if(_wcsicmp(soundThemeList[i], name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+// A sound scheme is a folder with a set of letter samples plus dedicated
+// space / enter / backspace / bell samples. Folders may contain a scheme.ini
+// manifest; otherwise the old letter.wav / space.wav / ... convention is used.
+#define SOUND_MAX_VARIANTS 40
+#define SOUND_NAME_LEN     96
+struct SoundScheme {
+    WCHAR letters[SOUND_MAX_VARIANTS][SOUND_NAME_LEN];
+    int letterCount;
+    WCHAR space[SOUND_NAME_LEN];
+    WCHAR enter[SOUND_NAME_LEN];
+    WCHAR backspace[SOUND_NAME_LEN];
+    WCHAR bell[SOUND_NAME_LEN];
+};
+static SoundScheme gScheme;
+static WCHAR gSchemeDir[64] = L"";
+
+static unsigned soundRand() {
+    static unsigned seed = 0;
+    if(seed == 0) {
+        seed = GetTickCount();
+        if(seed == 0) {
+            seed = 1;
+        }
+    }
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 16) & 0x7fff;
+}
+static void splitSoundList(LPWSTR list, WCHAR dest[][SOUND_NAME_LEN], int &count) {
+    count = 0;
+    WCHAR* ctx = NULL;
+    WCHAR* tok = wcstok_s(list, L",;", &ctx);
+    while(tok && count < SOUND_MAX_VARIANTS) {
+        while(*tok == L' ' || *tok == L'\t') {
+            tok++;
+        }
+        int n = (int)wcslen(tok);
+        while(n > 0 && (tok[n-1] == L' ' || tok[n-1] == L'\t')) {
+            tok[--n] = L'\0';
+        }
+        if(tok[0]) {
+            wcscpy_s(dest[count], SOUND_NAME_LEN, tok);
+            count++;
+        }
+        tok = wcstok_s(NULL, L",;", &ctx);
+    }
+}
+static void loadSoundScheme(LPCWSTR themeDir) {
+    if(!themeDir || !themeDir[0]) {
+        return;
+    }
+    if(_wcsicmp(gSchemeDir, themeDir) == 0) {
+        return;
+    }
+    wcscpy_s(gSchemeDir, themeDir);
+    memset(&gScheme, 0, sizeof(gScheme));
+    const WCHAR* root = soundRootDir();
+    if(!root) {
+        return;
+    }
+    WCHAR ini[MAX_PATH];
+    swprintf_s(ini, MAX_PATH, L"%s\\%s\\scheme.ini", root, themeDir);
+    BOOL hasManifest = (GetFileAttributesW(ini) != INVALID_FILE_ATTRIBUTES);
+    if(hasManifest) {
+        WCHAR buf[4096];
+        GetPrivateProfileString(L"Sound", L"letters", L"", buf, 4096, ini);
+        if(!buf[0]) {
+            GetPrivateProfileString(L"Sound", L"letter", L"", buf, 4096, ini);
+        }
+        splitSoundList(buf, gScheme.letters, gScheme.letterCount);
+        GetPrivateProfileString(L"Sound", L"space", L"", gScheme.space, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"enter", L"", gScheme.enter, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"backspace", L"", gScheme.backspace, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"bell", L"", gScheme.bell, SOUND_NAME_LEN, ini);
+    }
+    if(gScheme.letterCount == 0) {
+        wcscpy_s(gScheme.letters[0], L"letter.wav");
+        gScheme.letterCount = 1;
+    }
+    if(!hasManifest) {
+        if(!gScheme.space[0]) {
+            wcscpy_s(gScheme.space, L"space.wav");
+        }
+        if(!gScheme.enter[0]) {
+            wcscpy_s(gScheme.enter, L"enter.wav");
+        }
+        if(!gScheme.backspace[0]) {
+            wcscpy_s(gScheme.backspace, L"backspace.wav");
+        }
+        if(!gScheme.bell[0]) {
+            wcscpy_s(gScheme.bell, L"bell.wav");
+        }
+    }
+}
+static LPCWSTR soundPickLetter() {
+    if(gScheme.letterCount <= 0) {
+        return NULL;
+    }
+    return gScheme.letters[soundRand() % (unsigned)gScheme.letterCount];
+}
+static void playSoundThemeFile(LPCWSTR themeDir, LPCWSTR fileName) {
+    const WCHAR* root = soundRootDir();
+    if(!root || !themeDir || !themeDir[0] || !fileName || !fileName[0]) {
+        return;
+    }
+    WCHAR path[MAX_PATH];
+    swprintf_s(path, MAX_PATH, L"%s\\%s\\%s", root, themeDir, fileName);
+    PlaySoundW(path, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+}
+// Plays the matching sound for a key. `special` is true for non-character
+// keys (Tab, Home, arrows...), which use bell.wav when the scheme defines it.
+void playKeySound(UINT vk, BOOL special) {
+    if(!soundEnabled) {
+        return;
+    }
+    loadSoundScheme(soundThemeName);
+    LPCWSTR file = NULL;
+    if(vk == 0x08) {
+        file = gScheme.backspace[0] ? gScheme.backspace : soundPickLetter();
+    } else if(vk == 0x0D) {
+        file = gScheme.enter[0] ? gScheme.enter : soundPickLetter();
+    } else if(vk == 0x20) {
+        file = gScheme.space[0] ? gScheme.space : soundPickLetter();
+    } else if(special) {
+        file = gScheme.bell[0] ? gScheme.bell : soundPickLetter();
+    } else {
+        file = soundPickLetter();
+    }
+    playSoundThemeFile(soundThemeName, file);
+}
+// Used by the "preview" button in the dialog; ignores the enable flag so the
+// user can audition a pack before turning sounds on.
+void previewSoundTheme(LPCWSTR themeDir) {
+    loadSoundScheme(themeDir);
+    playSoundThemeFile(themeDir, soundPickLetter());
+}
+static void refreshSoundThemeCombo(HWND hwndDlg) {
+    HWND hSound = GetDlgItem(hwndDlg, IDC_SOUNDTHEME);
+    if(!hSound) {
+        return;
+    }
+    scanSoundThemes();
+    ComboBox_ResetContent(hSound);
+    for(int i = 0; i < soundThemeListCount; i++) {
+        ComboBox_InsertString(hSound, i, soundDisplayName(soundThemeList[i]));
+    }
+    int sel = soundThemeIndex(soundThemeName);
+    if(sel < 0 && soundThemeListCount > 0) {
+        sel = 0;
+    }
+    if(sel >= 0) {
+        ComboBox_SetCurSel(hSound, sel);
+    }
+}
 
 #define IDI_TRAY       100
 #define WM_TRAYMSG     101
@@ -1287,6 +1532,8 @@ void saveSettings() {
     writeSettingInt(L"alignment", alignment);
     writeSettingInt(L"keyIconStyle", keyIconStyle);
     writeSettingInt(L"keyCapStyle", keyCapStyle);
+    writeSettingInt(L"soundEnabled", soundEnabled);
+    WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
     writeSettingInt(L"draggableLabel", draggableLabel);
     if (draggableLabel) {
@@ -1349,6 +1596,8 @@ void loadSettings() {
         keyCapStyle = 0;
     }
     keyIconStyle = keyCapStyle ? 1 : 0;
+    soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
+    GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"Bird", soundThemeName, 64, iniFile);
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = GetPrivateProfileInt(L"KeyCastOW", L"draggableLabel", 0, iniFile);
     if (draggableLabel) {
@@ -1412,6 +1661,10 @@ void renderSettingsData(HWND hwndDlg) {
     SetDlgItemText(hwndDlg, IDC_TCKEY, tmp);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT), alignment);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE), keyCapStyle);
+    CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
+    refreshSoundThemeCombo(hwndDlg);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled);
 }
 void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
     WCHAR tmp[256];
@@ -1512,6 +1765,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 GetWindowRect(hwndDlg, &settingsDlgRect);
                 CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
                 CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
+                CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
                 HWND hCtrl = GetDlgItem(hwndDlg, IDC_ALIGNMENT);
                 ComboBox_ResetContent(hCtrl);
                 ComboBox_InsertString(hCtrl, 0, L"左");
@@ -1606,6 +1860,21 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         positioning = TRUE;
                     }
                     return TRUE;
+                case IDC_SOUNDENABLED:
+                    {
+                        BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDENABLED));
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), en);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), en);
+                    }
+                    return TRUE;
+                case IDC_SOUNDTEST:
+                    {
+                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
+                        if(sel >= 0 && sel < soundThemeListCount) {
+                            previewSoundTheme(soundThemeList[sel]);
+                        }
+                    }
+                    return TRUE;
                 case IDOK:
                     labelSettings = previewLabelSettings;
                     GetDlgItemText(hwndDlg, IDC_LABELSPACING, tmp, 256);
@@ -1650,6 +1919,13 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         keyCapStyle = 0;
                     }
                     keyIconStyle = keyCapStyle ? 1 : 0;
+                    soundEnabled = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDENABLED));
+                    {
+                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
+                        if(sel >= 0 && sel < soundThemeListCount) {
+                            wcscpy_s(soundThemeName, soundThemeList[sel]);
+                        }
+                    }
                     if(tcModifiers != 0 && tmp[0] != '\0') {
                         tcKey = VkKeyScanEx(tmp[0], GetKeyboardLayout(0));
                         UnregisterHotKey(NULL, 1);
@@ -1720,6 +1996,31 @@ static void postPreviewTick() {
     }
 }
 
+// Places the settings window above the bottom ticker so the topmost ticker
+// never covers the dialog (and its OK/Cancel buttons).
+static void positionSettingsDialog() {
+    if(!hDlgSettings) {
+        return;
+    }
+    RECT rt;
+    GetWindowRect(hDlgSettings, &rt);
+    int w = rt.right - rt.left;
+    int h = rt.bottom - rt.top;
+    int bottom = desktopRect.bottom;
+    if(tickerMode) {
+        bottom -= (int)(tickerLabelHeight + TICKER_BOTTOM_MARGIN + 8);
+    }
+    int x = desktopRect.right - w;
+    int y = bottom - h;
+    if(y < desktopRect.top) {
+        y = desktopRect.top;
+    }
+    if(x < desktopRect.left) {
+        x = desktopRect.left;
+    }
+    SetWindowPos(hDlgSettings, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
     static HMENU hPopMenu;
@@ -1781,6 +2082,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                     case MENU_CONFIG:
                         CopyMemory(&previewLabelSettings, &labelSettings, sizeof(previewLabelSettings));
                         renderSettingsData(hDlgSettings);
+                        positionSettingsDialog();
                         ShowWindow(hDlgSettings, SW_SHOW);
                         SetForegroundWindow(hDlgSettings);
                         previewTimer.Start(PREVIEWTIMER_INTERVAL);

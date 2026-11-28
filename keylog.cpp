@@ -214,6 +214,7 @@ extern BOOL positioning;
 extern WCHAR deferredLabel[64];
 HHOOK kbdhook, moshook;
 void showText(LPCWSTR text, int behavior = 0);
+void playKeySound(UINT vk, BOOL special);
 void fadeLastLabel(BOOL weither);
 void positionOrigin(int action, POINT &pt);
 
@@ -449,6 +450,7 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
                     theKey = tmp;
                 }
                 if(fin || !onlyCommandKeys) {
+                    playKeySound(k.vkCode, fin ? TRUE : FALSE);
                     showText(theKey, fin);
                 }
             }
