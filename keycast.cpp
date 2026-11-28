@@ -2435,6 +2435,7 @@ void saveSettings() {
     WritePrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", mouseSoundThemeName, iniFile);
     writeSettingInt(L"statsEnabled", statsGetEnabled());
     writeSettingInt(L"statsByApp", statsGetByApp());
+    writeSettingInt(L"statsRetentionMonths", statsGetRetentionMonths());
     writeSettingInt(L"displayEnabled", displayEnabled);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
     writeSettingInt(L"draggableLabel", draggableLabel);
@@ -2541,6 +2542,7 @@ void loadSettings() {
     GetPrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", L"typewriter", mouseSoundThemeName, 64, iniFile);
     statsSetEnabled(GetPrivateProfileInt(L"KeyCastOW", L"statsEnabled", 1, iniFile) ? TRUE : FALSE);
     statsSetByApp(GetPrivateProfileInt(L"KeyCastOW", L"statsByApp", 1, iniFile) ? TRUE : FALSE);
+    statsSetRetentionMonths(GetPrivateProfileInt(L"KeyCastOW", L"statsRetentionMonths", 0, iniFile));
     displayEnabled = GetPrivateProfileInt(L"KeyCastOW", L"displayEnabled", 1, iniFile) ? TRUE : FALSE;
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = FALSE; // the ticker is click-through now
@@ -2593,7 +2595,8 @@ static const int settingsTab3[] = {
 };
 static const int settingsTab4[] = {
     IDC_GRP_STATS, IDC_STATSENABLED, IDC_STATSByAPP, IDC_STATSOPEN,
-    IDC_STATSCLEAR, IDC_LBL_STATS_INFO
+    IDC_STATSCLEAR, IDC_LBL_STATS_INFO, IDC_LBL_STATS_RETENTION,
+    IDC_STATS_RETENTION
 };
 
 static void showControlArray(HWND hwndDlg, const int* ids, int count, BOOL show) {
@@ -2760,6 +2763,27 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_SOUNDMUTE, soundMuted ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_STATSENABLED, statsGetEnabled() ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_STATSByAPP, statsGetByApp() ? BST_CHECKED : BST_UNCHECKED);
+    {
+        HWND hRet = GetDlgItem(hwndDlg, IDC_STATS_RETENTION);
+        if(hRet) {
+            if(ComboBox_GetCount(hRet) == 0) {
+                ComboBox_AddString(hRet, L"永久保留");
+                ComboBox_AddString(hRet, L"最近 3 个月");
+                ComboBox_AddString(hRet, L"最近 6 个月");
+                ComboBox_AddString(hRet, L"最近 1 年");
+            }
+            int months = statsGetRetentionMonths();
+            int sel = 0;
+            if(months == 3) {
+                sel = 1;
+            } else if(months == 6) {
+                sel = 2;
+            } else if(months == 12) {
+                sel = 3;
+            }
+            ComboBox_SetCurSel(hRet, sel);
+        }
+    }
     CheckDlgButton(hwndDlg, IDC_SHOWKEYS, displayEnabled ? BST_CHECKED : BST_UNCHECKED);
     {
         WCHAR info[512];
@@ -3289,6 +3313,20 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     }
                     statsSetEnabled(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATSENABLED));
                     statsSetByApp(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATSByAPP));
+                    {
+                        HWND hRet = GetDlgItem(hwndDlg, IDC_STATS_RETENTION);
+                        int sel = hRet ? ComboBox_GetCurSel(hRet) : 0;
+                        int months = 0;
+                        if(sel == 1) {
+                            months = 3;
+                        } else if(sel == 2) {
+                            months = 6;
+                        } else if(sel == 3) {
+                            months = 12;
+                        }
+                        statsSetRetentionMonths(months);
+                        statsApplyRetention();
+                    }
                     displayEnabled = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SHOWKEYS));
                     prepareLabels();
                     saveSettings();
@@ -4200,10 +4238,54 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     exportStatsCsv(hwndDlg);
                     return TRUE;
                 case IDC_STATS_RESET:
-                    if(MessageBox(hwndDlg, L"确定清空所有统计数据吗？此操作不可恢复。",
-                            L"KeyCastOW 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                        statsClear();
-                        refreshStatsWindow();
+                    {
+                        int range = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_STATS_RANGE));
+                        if(range < 0 || range > STATS_RANGE_ALL) {
+                            range = STATS_RANGE_TODAY;
+                        }
+                        WCHAR rangeText[64], content[512];
+                        statsRangeLabel(range, rangeText, 64);
+                        swprintf_s(content,
+                                L"当前范围：%s\n「清除 N 个月前」会保留最近 N 个月，删除更早的记录。\n此操作不可恢复。",
+                                rangeText);
+                        TASKDIALOG_BUTTON buttons[6] = {
+                            {101, L"清空当前范围"},
+                            {102, L"清除 3 个月前"},
+                            {103, L"清除 6 个月前"},
+                            {104, L"清除 1 年前"},
+                            {105, L"清空全部数据"},
+                            {IDCANCEL, L"取消"}
+                        };
+                        TASKDIALOGCONFIG cfg;
+                        ZeroMemory(&cfg, sizeof(cfg));
+                        cfg.cbSize = sizeof(cfg);
+                        cfg.hwndParent = hwndDlg;
+                        cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+                        cfg.pszWindowTitle = L"KeyCastOW 统计";
+                        cfg.pszMainIcon = TD_WARNING_ICON;
+                        cfg.pszMainInstruction = L"要清空哪些统计数据？";
+                        cfg.pszContent = content;
+                        cfg.pButtons = buttons;
+                        cfg.cButtons = 6;
+                        cfg.nDefaultButton = IDCANCEL;
+                        int choice = IDCANCEL;
+                        TaskDialogIndirect(&cfg, &choice, NULL, NULL);
+                        if(choice == 101) {
+                            statsClearRange(range);
+                            refreshStatsWindow();
+                        } else if(choice == 102) {
+                            statsClearBefore(statsMonthsAgoDate(3));
+                            refreshStatsWindow();
+                        } else if(choice == 103) {
+                            statsClearBefore(statsMonthsAgoDate(6));
+                            refreshStatsWindow();
+                        } else if(choice == 104) {
+                            statsClearBefore(statsMonthsAgoDate(12));
+                            refreshStatsWindow();
+                        } else if(choice == 105) {
+                            statsClear();
+                            refreshStatsWindow();
+                        }
                     }
                     return TRUE;
                 case IDCANCEL:

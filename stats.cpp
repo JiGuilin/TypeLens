@@ -41,6 +41,7 @@ static BOOL gDirty = FALSE;
 static DWORD gLastFlush = 0;
 static BOOL gEnabled = TRUE;
 static BOOL gByApp = TRUE;
+static int gRetentionMonths = 0;
 static BOOL gKeyDown[256];
 static DWORD gLastKeyTick = 0;
 static int gCurrentDate = 0;
@@ -115,6 +116,7 @@ static DayStat& currentDay() {
         }
         gCurrentDate = d;
         gLastKeyTick = 0;
+        statsApplyRetention();
     }
     return gDays[d];
 }
@@ -442,6 +444,7 @@ BOOL statsInit(LPCWSTR iniPath) {
     }
     if(gStatsFile[0]) {
         loadStats();
+        statsApplyRetention();
     }
     gLastFlush = GetTickCount();
     return gStatsFile[0] != L'\0';
@@ -518,19 +521,124 @@ void statsShutdown() {
     gStatsFile[0] = L'\0';
 }
 
-void statsClear() {
-    gDays.clear();
+static void commitClearedDays() {
+    if(gStatsFile[0]) {
+        WCHAR tmp[MAX_PATH];
+        swprintf_s(tmp, L"%s.tmp", gStatsFile);
+        if(gDays.empty()) {
+            DeleteFileW(gStatsFile);
+            DeleteFileW(tmp);
+            gDirty = FALSE;
+        } else {
+            gDirty = TRUE;
+            flushStats();
+        }
+    } else {
+        gDirty = FALSE;
+    }
+    gLastFlush = GetTickCount();
+}
+
+void statsClearRange(int range) {
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    int today = dateKey(now);
+    int daysSinceMonday = (now.wDayOfWeek == 0) ? 6 : now.wDayOfWeek - 1;
+    int weekStart = shiftDate(today, -daysSinceMonday);
+    int monthStart = (int)now.wYear * 10000 + (int)now.wMonth * 100 + 1;
+
+    for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
+        int date = it->first;
+        BOOL in = FALSE;
+        if(range == STATS_RANGE_TODAY) {
+            in = (date == today);
+        } else if(range == STATS_RANGE_WEEK) {
+            in = (date >= weekStart && date <= today);
+        } else if(range == STATS_RANGE_MONTH) {
+            in = (date >= monthStart && date <= today);
+        } else {
+            in = TRUE;
+        }
+        if(in) {
+            it = gDays.erase(it);
+        } else {
+            ++it;
+        }
+    }
     memset(gKeyDown, 0, sizeof(gKeyDown));
     gLastKeyTick = 0;
     gCurrentDate = 0;
-    gDirty = FALSE;
-    gLastFlush = GetTickCount();
-    if(gStatsFile[0]) {
-        DeleteFileW(gStatsFile);
-        WCHAR tmp[MAX_PATH];
-        swprintf_s(tmp, L"%s.tmp", gStatsFile);
-        DeleteFileW(tmp);
+    commitClearedDays();
+}
+
+void statsClearBefore(int cutoffDate) {
+    if(cutoffDate <= 0) {
+        return;
     }
+    BOOL changed = FALSE;
+    for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
+        if(it->first < cutoffDate) {
+            it = gDays.erase(it);
+            changed = TRUE;
+        } else {
+            ++it;
+        }
+    }
+    if(changed) {
+        commitClearedDays();
+    }
+}
+
+int statsMonthsAgoDate(int months) {
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    int y = (int)now.wYear;
+    int m = (int)now.wMonth - months;
+    while(m <= 0) {
+        m += 12;
+        y--;
+    }
+    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int d = (int)now.wDay;
+    int maxD = mdays[m - 1];
+    if(m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) {
+        maxD = 29;
+    }
+    if(d > maxD) {
+        d = maxD;
+    }
+    return y * 10000 + m * 100 + d;
+}
+
+void statsSetRetentionMonths(int months) {
+    gRetentionMonths = (months < 0) ? 0 : months;
+}
+
+int statsGetRetentionMonths() {
+    return gRetentionMonths;
+}
+
+void statsApplyRetention() {
+    if(gRetentionMonths <= 0) {
+        return;
+    }
+    int cutoff = statsMonthsAgoDate(gRetentionMonths);
+    BOOL changed = FALSE;
+    for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
+        if(it->first < cutoff) {
+            it = gDays.erase(it);
+            changed = TRUE;
+        } else {
+            ++it;
+        }
+    }
+    if(changed) {
+        commitClearedDays();
+    }
+}
+
+void statsClear() {
+    statsClearRange(STATS_RANGE_ALL);
 }
 
 void statsSnapshot(int range, StatsSnapshot *out) {
