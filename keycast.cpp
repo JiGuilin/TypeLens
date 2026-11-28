@@ -75,6 +75,7 @@ BOOL mergeMouseActions = TRUE;
 BOOL captureEnabled = TRUE;
 BOOL trayNumLockIcon = FALSE;
 BOOL trayCapsLockIcon = FALSE;
+BOOL autoStartEnabled = FALSE;
 // Tracked from the low-level keyboard hook. GetAsyncKeyState's low bit is the
 // "pressed since last poll" flag on modern Windows, not the toggle state, so
 // the hook updates these flags as the physical lock keys are pressed.
@@ -116,6 +117,7 @@ int keyIconStyle = 0;
 // Key press sound effects. Sound packs live in <exe dir>\sound\<theme>\ with
 // letter.wav / space.wav / enter.wav / backspace.wav / bell.wav.
 BOOL soundEnabled = FALSE;
+BOOL soundMuted = FALSE;
 WCHAR soundThemeName[64] = L"Bird";
 BOOL mouseSoundEnabled = FALSE;
 WCHAR mouseSoundThemeName[64] = L"typewriter";
@@ -351,7 +353,7 @@ static void playSoundThemeFile(LPCWSTR themeDir, LPCWSTR fileName) {
 // Plays the matching sound for a key. `special` is true for non-character
 // keys (Tab, Home, arrows...), which use bell.wav when the scheme defines it.
 void playKeySound(UINT vk, BOOL special) {
-    if(!soundEnabled) {
+    if(!soundEnabled || soundMuted) {
         return;
     }
     loadSoundScheme(soundThemeName);
@@ -370,15 +372,19 @@ void playKeySound(UINT vk, BOOL special) {
     playSoundThemeFile(soundThemeName, file);
 }
 // Used by the "preview" button in the dialog; ignores the enable flag so the
-// user can audition a pack before turning sounds on.
+// user can audition a pack before turning sounds on. The global mute still
+// silences it, so the tray mute switch really means silence.
 void previewSoundTheme(LPCWSTR themeDir) {
+    if(soundMuted) {
+        return;
+    }
     loadSoundScheme(themeDir);
     playSoundThemeFile(themeDir, soundPickLetter());
 }
 // Mouse clicks use a separate theme/cache so the keyboard and mouse can use
 // different packs without reloading the scheme on every event.
 void playMouseSound() {
-    if(!mouseSoundEnabled) {
+    if(!mouseSoundEnabled || soundMuted) {
         return;
     }
     LPCWSTR theme = mouseSoundThemeName[0] ? mouseSoundThemeName : soundThemeName;
@@ -387,6 +393,9 @@ void playMouseSound() {
     playSoundThemeFile(theme, file);
 }
 void previewMouseSoundTheme(LPCWSTR themeDir) {
+    if(soundMuted) {
+        return;
+    }
     loadSoundSchemeEx(themeDir, gMouseScheme, gMouseSchemeDir);
     playSoundThemeFile(themeDir, soundPickLetterFrom(gMouseScheme));
 }
@@ -457,10 +466,13 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 #define MENU_TRAY_NUM  35
 #define MENU_TRAY_CAPS 36
 #define MENU_OSK       37
+#define MENU_SOUNDMUTE 38
+#define MENU_AUTOSTART 39
 // Timer callbacks run on a timer-queue thread, so they only post these
 // messages; all painting/state work then happens on the UI thread.
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
 #define WM_APP_PREVIEW_TICK (WM_APP + 2)
+#define WM_APP_SHOW_SETTINGS (WM_APP + 3)
 
 // --- tray lock indicators ------------------------------------------------
 // Optional extra notification icons that mirror the NumLock / CapsLock LED
@@ -607,6 +619,54 @@ static void syncTrayMenuChecks() {
             MF_BYCOMMAND | (trayNumLockIcon ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hPopMenu, MENU_TRAY_CAPS,
             MF_BYCOMMAND | (trayCapsLockIcon ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hPopMenu, MENU_SOUNDMUTE,
+            MF_BYCOMMAND | (soundMuted ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hPopMenu, MENU_AUTOSTART,
+            MF_BYCOMMAND | (autoStartEnabled ? MF_CHECKED : MF_UNCHECKED));
+}
+
+#define KEYCASTOW_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+
+static BOOL queryAutoStart() {
+    HKEY key;
+    if(RegOpenKeyExW(HKEY_CURRENT_USER, KEYCASTOW_RUN_KEY, 0, KEY_QUERY_VALUE, &key)
+            != ERROR_SUCCESS) {
+        return FALSE;
+    }
+    WCHAR buf[MAX_PATH + 4];
+    DWORD cb = sizeof(buf);
+    DWORD type = 0;
+    BOOL enabled = (RegQueryValueExW(key, L"KeyCastOW", NULL, &type,
+            (LPBYTE)buf, &cb) == ERROR_SUCCESS && type == REG_SZ && cb > sizeof(WCHAR));
+    RegCloseKey(key);
+    return enabled;
+}
+
+static BOOL setAutoStart(BOOL enable) {
+    HKEY key;
+    if(RegCreateKeyExW(HKEY_CURRENT_USER, KEYCASTOW_RUN_KEY, 0, NULL, 0,
+            KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) {
+        return FALSE;
+    }
+    BOOL ok = FALSE;
+    if(enable) {
+        WCHAR exe[MAX_PATH];
+        if(GetModuleFileNameW(NULL, exe, MAX_PATH) > 0) {
+            WCHAR cmd[MAX_PATH + 4];
+            swprintf_s(cmd, MAX_PATH + 4, L"\"%s\"", exe);
+            ok = (RegSetValueExW(key, L"KeyCastOW", 0, REG_SZ,
+                    (const BYTE *)cmd,
+                    (DWORD)((wcslen(cmd) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS);
+        }
+    } else {
+        LSTATUS st = RegDeleteValueW(key, L"KeyCastOW");
+        ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+    }
+    RegCloseKey(key);
+    if(ok) {
+        autoStartEnabled = enable ? TRUE : FALSE;
+    }
+    return ok;
 }
 
 static void updateTrayLockIcons(BOOL force) {
@@ -2298,6 +2358,22 @@ void writeSettingInt(LPCTSTR lpKeyName, DWORD dw) {
     swprintf(tmp, 256, L"%d", dw);
     WritePrivateProfileString(L"KeyCastOW", lpKeyName, tmp, iniFile);
 }
+static void setSoundMuted(BOOL mute) {
+    soundMuted = mute ? TRUE : FALSE;
+    writeSettingInt(L"soundMuted", soundMuted);
+    if(soundMuted) {
+        PlaySoundW(NULL, NULL, 0);
+    }
+    syncTrayMenuChecks();
+    if(hDlgSettings) {
+        CheckDlgButton(hDlgSettings, IDC_SOUNDMUTE,
+                soundMuted ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(hDlgSettings, IDC_SOUNDTEST),
+                soundEnabled && !soundMuted);
+        EnableWindow(GetDlgItem(hDlgSettings, IDC_MOUSESOUNDTEST),
+                mouseSoundEnabled && !soundMuted);
+    }
+}
 void saveSettings() {
     writeSettingInt(L"keyStrokeDelay", labelSettings.keyStrokeDelay);
     writeSettingInt(L"lingerTime", labelSettings.lingerTime);
@@ -2332,6 +2408,7 @@ void saveSettings() {
     writeSettingInt(L"keyCap3D", keyCap3D);
     writeSettingInt(L"keyCapUseLabelFont", keyCapUseLabelFont);
     writeSettingInt(L"soundEnabled", soundEnabled);
+    writeSettingInt(L"soundMuted", soundMuted);
     WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
     writeSettingInt(L"mouseSoundEnabled", mouseSoundEnabled);
     WritePrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", mouseSoundThemeName, iniFile);
@@ -2417,6 +2494,7 @@ void loadSettings() {
     keyCap3D = GetPrivateProfileInt(L"KeyCastOW", L"keyCap3D", 1, iniFile) ? TRUE : FALSE;
     keyCapUseLabelFont = GetPrivateProfileInt(L"KeyCastOW", L"keyCapUseLabelFont", 0, iniFile) ? TRUE : FALSE;
     soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
+    soundMuted = GetPrivateProfileInt(L"KeyCastOW", L"soundMuted", 0, iniFile) ? TRUE : FALSE;
     GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"typewriter", soundThemeName, 64, iniFile);
     mouseSoundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"mouseSoundEnabled", 0, iniFile);
     GetPrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", L"typewriter", mouseSoundThemeName, 64, iniFile);
@@ -2461,12 +2539,13 @@ static const int settingsTab2[] = {
     IDC_ONLYCOMMANDKEYS, IDC_KEYAUTOREPEAT, IDC_MOUSECAPTURING,
     IDC_MOUSECAPTURINGMOD, IDC_MERGEMOUSEACTIONS,
     IDC_TRAYNUMLOCK, IDC_TRAYCAPSLOCK, IDC_GRP_HOTKEY,
-    IDC_LBL_HOTKEY, IDC_TCKEY
+    IDC_LBL_HOTKEY, IDC_TCKEY, IDC_AUTOSTART
 };
 static const int settingsTab3[] = {
     IDC_GRP_SOUND, IDC_SOUNDENABLED, IDC_LBL_SOUND_THEME, IDC_SOUNDTHEME,
     IDC_SOUNDTEST, IDC_GRP_MOUSE_SOUND, IDC_MOUSESOUNDENABLED,
-    IDC_LBL_MOUSE_SOUND_THEME, IDC_MOUSESOUNDTHEME, IDC_MOUSESOUNDTEST
+    IDC_LBL_MOUSE_SOUND_THEME, IDC_MOUSESOUNDTHEME, IDC_MOUSESOUNDTEST,
+    IDC_SOUNDMUTE
 };
 
 static void showControlArray(HWND hwndDlg, const int* ids, int count, BOOL show) {
@@ -2599,6 +2678,7 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_MOUSECAPTURINGMOD, mouseCapturingMod ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_TRAYNUMLOCK, trayNumLockIcon ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_TRAYCAPSLOCK, trayCapsLockIcon ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_AUTOSTART, autoStartEnabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_KEYAUTOREPEAT, keyAutoRepeat ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MERGEMOUSEACTIONS, mergeMouseActions ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_ONLYCOMMANDKEYS, onlyCommandKeys ? BST_CHECKED : BST_UNCHECKED);
@@ -2626,11 +2706,12 @@ void renderSettingsData(HWND hwndDlg) {
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
     CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MOUSESOUNDENABLED, mouseSoundEnabled ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_SOUNDMUTE, soundMuted ? BST_CHECKED : BST_UNCHECKED);
     refreshSoundThemeCombo(hwndDlg);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
-    EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled && !soundMuted);
     EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME), mouseSoundEnabled);
-    EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), mouseSoundEnabled);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), mouseSoundEnabled && !soundMuted);
 }
 void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
     lblSettings.keyStrokeDelay = getSlider(hwndDlg, IDC_KEYSTROKEDELAY);
@@ -2977,7 +3058,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     {
                         BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDENABLED));
                         EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), en);
-                        EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), en);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), en && !soundMuted);
                     }
                     return TRUE;
                 case IDC_TRAYNUMLOCK:
@@ -2989,6 +3070,22 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     trayCapsLockIcon = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_TRAYCAPSLOCK));
                     writeSettingInt(L"trayCapsLockIcon", trayCapsLockIcon);
                     updateTrayLockIcons(TRUE);
+                    return TRUE;
+                case IDC_AUTOSTART:
+                    {
+                        BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_AUTOSTART));
+                        if(!setAutoStart(en)) {
+                            CheckDlgButton(hwndDlg, IDC_AUTOSTART,
+                                    en ? BST_UNCHECKED : BST_CHECKED);
+                            MessageBox(hwndDlg, L"无法修改开机启动项。", L"KeyCastOW",
+                                    MB_OK | MB_ICONWARNING);
+                        } else {
+                            syncTrayMenuChecks();
+                        }
+                    }
+                    return TRUE;
+                case IDC_SOUNDMUTE:
+                    setSoundMuted(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDMUTE));
                     return TRUE;
                 case IDC_SOUNDTEST:
                     {
@@ -3002,7 +3099,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     {
                         BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MOUSESOUNDENABLED));
                         EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME), en);
-                        EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), en);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), en && !soundMuted);
                     }
                     return TRUE;
                 case IDC_MOUSESOUNDTEST:
@@ -3200,6 +3297,22 @@ static void positionSettingsDialog() {
     SetWindowPos(hDlgSettings, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static void showSettingsDialog() {
+    if(!hDlgSettings) {
+        return;
+    }
+    if(IsWindowVisible(hDlgSettings)) {
+        SetForegroundWindow(hDlgSettings);
+        return;
+    }
+    CopyMemory(&previewLabelSettings, &labelSettings, sizeof(previewLabelSettings));
+    renderSettingsData(hDlgSettings);
+    positionSettingsDialog();
+    ShowWindow(hDlgSettings, SW_SHOW);
+    SetForegroundWindow(hDlgSettings);
+    previewTimer.Start(PREVIEWTIMER_INTERVAL);
+}
+
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
 
@@ -3210,6 +3323,9 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
             break;
         case WM_APP_PREVIEW_TICK:
             previewLabel();
+            break;
+        case WM_APP_SHOW_SETTINGS:
+            showSettingsDialog();
             break;
         // trayicon
         case WM_CREATE:
@@ -3228,6 +3344,9 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 hPopMenu = CreatePopupMenu();
                 AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"设置(&S)..." );
                 AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"恢复默认设置(&R)" );
+                AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
+                AppendMenu( hPopMenu, MF_STRING, MENU_SOUNDMUTE, L"静音音效(&M)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_AUTOSTART, L"开机自启(&A)" );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
                 AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_NUM,  L"显示小键盘灯(&N)" );
                 AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_CAPS, L"显示大小写灯(&C)" );
@@ -3264,12 +3383,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 switch ( LOWORD( wParam ) )
                 {
                     case MENU_CONFIG:
-                        CopyMemory(&previewLabelSettings, &labelSettings, sizeof(previewLabelSettings));
-                        renderSettingsData(hDlgSettings);
-                        positionSettingsDialog();
-                        ShowWindow(hDlgSettings, SW_SHOW);
-                        SetForegroundWindow(hDlgSettings);
-                        previewTimer.Start(PREVIEWTIMER_INTERVAL);
+                        showSettingsDialog();
                         break;
                     case MENU_RESTORE:
                         DeleteFile(iniFile);
@@ -3295,6 +3409,21 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         if(hDlgSettings) {
                             CheckDlgButton(hDlgSettings, IDC_TRAYCAPSLOCK,
                                     trayCapsLockIcon ? BST_CHECKED : BST_UNCHECKED);
+                        }
+                        break;
+                    case MENU_SOUNDMUTE:
+                        setSoundMuted(!soundMuted);
+                        break;
+                    case MENU_AUTOSTART:
+                        if(!setAutoStart(!autoStartEnabled)) {
+                            MessageBox(hWnd, L"无法修改开机启动项。", L"KeyCastOW",
+                                    MB_OK | MB_ICONWARNING);
+                        } else {
+                            syncTrayMenuChecks();
+                            if(hDlgSettings) {
+                                CheckDlgButton(hDlgSettings, IDC_AUTOSTART,
+                                        autoStartEnabled ? BST_CHECKED : BST_UNCHECKED);
+                            }
                         }
                         break;
                     case MENU_OSK:
@@ -3445,6 +3574,16 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     hInstance = hThisInst;
 
+    HANDLE hSingleInstance = CreateMutexW(NULL, FALSE, L"Local\\KeyCastOW_SingleInstance");
+    if(hSingleInstance && GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND existing = FindWindowW(L"KeyCastOW", L"KeyCastOW");
+        if(existing) {
+            PostMessageW(existing, WM_APP_SHOW_SETTINGS, 0, 0);
+        }
+        CloseHandle(hSingleInstance);
+        return 0;
+    }
+
     INITCOMMONCONTROLSEX icex;
     icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
     icex.dwICC = ICC_LINK_CLASS|ICC_LISTVIEW_CLASSES|ICC_PAGESCROLLER_CLASS
@@ -3494,6 +3633,11 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     }
 
     loadSettings();
+    autoStartEnabled = queryAutoStart();
+    if(autoStartEnabled) {
+        // Refresh the Run entry in case the exe was moved since last time.
+        setAutoStart(TRUE);
+    }
     updateTrayLockIcons(TRUE);
     updateCanvasSize(deskOrigin);
     hDlgSettings = CreateDialog(hThisInst, MAKEINTRESOURCE(IDD_DLGSETTINGS), NULL, (DLGPROC)SettingsWndProc);
