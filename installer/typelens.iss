@@ -1,5 +1,5 @@
 ﻿; ============================================================
-;  TypeLens installer (Inno Setup 6)
+;  TypeLens installer (Inno Setup 6 / 7)
 ;
 ;  Build:  build-installer.bat
 ;  Output: ..\Release\TypeLens-Setup-3.0.0.exe

@@ -42,15 +42,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 * 卸载会清理快捷方式、开机启动项和卸载注册项；`-Quiet -RemoveData` 可静默全清。
 卸载时默认**保留** `typelens.ini` / `typelens.stats`，目录会保留，重新安装到同一位置即可继续使用。
 
-## 2. 生成单文件 setup.exe（需要 Inno Setup 6）
+## 2. 生成单文件 setup.exe（需要 Inno Setup 6 或 7）
 
-先安装 [Inno Setup 6](https://jrsoftware.org/isdl.php)，然后：
+先安装 [Inno Setup](https://jrsoftware.org/isdl.php)，然后：
 
 ```
 build-installer.bat
 ```
 
 输出：`..\Release\TypeLens-Setup-3.0.0.exe`
+
+脚本会依次查找 Inno Setup 7 / 6 的默认安装目录和卸载注册表项；装在别处时可以显式指定：
+
+```
+build-installer.bat "D:\Tools\Inno Setup 7\ISCC.exe"
+```
+
+也可以设置环境变量 `ISCC` 指向编译器路径。
 
 `typelens.iss` 的行为与方式 1 一致：
 

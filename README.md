@@ -54,7 +54,7 @@
 2. **安装脚本**：`installer\install.cmd`，按当前用户安装到
    `%LOCALAPPDATA%\Programs\TypeLens`，不需要管理员权限
 3. **安装包**：`installer\build-installer.bat` 生成
-   `Release\TypeLens-Setup-3.0.0.exe`（需要 Inno Setup 6）
+   `Release\TypeLens-Setup-3.0.0.exe`（需要 Inno Setup 6 或 7）
 
 安装脚本的参数、卸载行为等详见 [installer/README.md](installer/README.md)。
 
