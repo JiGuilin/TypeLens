@@ -784,6 +784,13 @@ static void drawMouseGlyph(Graphics* g, const RectF& cap, int kind, REAL r, cons
 static REAL tickerChunkWidth(LPCWSTR text, DWORD len, REAL textWidth) {
     REAL w = textWidth + 2*labelSettings.borderSize;
     if(keyIconStyle) {
+        // Keep horizontal breathing room between the legend and the cap edges.
+        // This is per side, so the total added width is twice this value.
+        REAL capPad = tickerLabelHeight * 0.4f;
+        if(capPad < 8.0f) {
+            capPad = 8.0f;
+        }
+        w += 2.0f * capPad;
         if(tickerMouseKind(text, len) != 0) {
             REAL minW = tickerLabelHeight * 1.25f;
             if(w < minW) {
@@ -1008,6 +1015,9 @@ static TickerCapStyle getTickerCapStyle() {
         s.side = capDarkenColor(s.bottom, 0.45f);
         s.highlight = capLightenColor(s.top, 0.7f);
     }
+    if(keyCapStyle != 0 && labelSettings.borderSize > 0) {
+        s.borderWidth = labelSettings.borderSize;
+    }
     if(keyCapUseLabelFont) {
         s.text = capColorRef(labelSettings.textColor, 255);
     }
@@ -1032,7 +1042,7 @@ static REAL measureTickerLabelHeight() {
             box.Height = tmp.Height;
         }
     }
-    return box.Height + 2*labelSettings.borderSize;
+    return box.Height + 2*labelSettings.borderSize + 6;
 }
 // Draws every ticker chunk as its own label, flowing from the right edge to
 // the left. Chunks are separated by `labelSpacing` pixels.
@@ -1848,7 +1858,7 @@ void loadSettings() {
     labelSettings.textOpacity = GetPrivateProfileInt(L"KeyCastOW", L"textOpacity", 255, iniFile);
     labelSettings.borderOpacity = GetPrivateProfileInt(L"KeyCastOW", L"borderOpacity", 0, iniFile);
     labelSettings.borderColor = GetPrivateProfileInt(L"KeyCastOW", L"borderColor", RGB(255, 255, 255), iniFile);
-    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 0, iniFile);
+    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 4, iniFile);
     labelSettings.cornerSize = GetPrivateProfileInt(L"KeyCastOW", L"cornerSize", 0, iniFile);
     labelSpacing = GetPrivateProfileInt(L"KeyCastOW", L"labelSpacing", 2, iniFile);
     maximumLines = GetPrivateProfileInt(L"KeyCastOW", L"maximumLines", 10, iniFile);
@@ -1917,30 +1927,159 @@ void loadSettings() {
     wcscpy_s(labelSettings.font.lfFaceName, LF_FACESIZE, TEXT("微软雅黑"));
     GetPrivateProfileStruct(L"KeyCastOW", L"labelFont", &labelSettings.font, sizeof(labelSettings.font), iniFile);
 }
-void renderSettingsData(HWND hwndDlg) {
-    WCHAR tmp[256];
-    swprintf(tmp, 256, L"%d", previewLabelSettings.keyStrokeDelay);
-    SetDlgItemText(hwndDlg, IDC_KEYSTROKEDELAY, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.lingerTime);
-    SetDlgItemText(hwndDlg, IDC_LINGERTIME, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.fadeDuration);
-    SetDlgItemText(hwndDlg, IDC_FADEDURATION, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.bgOpacity);
-    SetDlgItemText(hwndDlg, IDC_BGOPACITY, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.textOpacity);
-    SetDlgItemText(hwndDlg, IDC_TEXTOPACITY, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.borderOpacity);
-    SetDlgItemText(hwndDlg, IDC_BORDEROPACITY, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.borderSize);
-    SetDlgItemText(hwndDlg, IDC_BORDERSIZE, tmp);
-    swprintf(tmp, 256, L"%d", previewLabelSettings.cornerSize);
-    SetDlgItemText(hwndDlg, IDC_CORNERSIZE, tmp);
+// --- settings tabs -------------------------------------------------------
+static const int settingsTab0[] = {
+    IDC_GRP_DISP_PREVIEW, IDC_PREVIEWAREA,
+    IDC_GRP_DISP_KEYCAP, IDC_LBL_KEYCAPSTYLE, IDC_KEYICONSTYLE, IDC_KEYCAPFONT, IDC_KEYCAP3D,
+    IDC_GRP_DISP_INPUT, IDC_LBL_DIR, IDC_TICKERDIR, IDC_LBL_POS, IDC_TICKERPOS,
+    IDC_TICKERWIDTH_LBL, IDC_TICKERWIDTH,
+    IDC_GRP_DISP_TIME, IDC_KEYSTROKEDELAY_LBL, IDC_KEYSTROKEDELAY,
+    IDC_LINGERTIME_LBL, IDC_LINGERTIME, IDC_FADEDURATION_LBL, IDC_FADEDURATION
+};
+static const int settingsTab1[] = {
+    IDC_GRP_APP_BG, IDC_GRP_APP_TEXT, IDC_GRP_APP_BORDER, IDC_GRP_APP_OTHER,
+    IDC_LBL_BGCOLOR, IDC_BGCOLOR, IDC_BGOPACITY_LBL, IDC_BGOPACITY,
+    IDC_LBL_TEXTFONT, IDC_TEXTFONT, IDC_LBL_TEXTCOLOR, IDC_TEXTCOLOR,
+    IDC_TEXTOPACITY_LBL, IDC_TEXTOPACITY, IDC_BORDERSIZE_LBL, IDC_BORDERSIZE,
+    IDC_LBL_BORDERCOLOR, IDC_BORDERCOLOR, IDC_BORDEROPACITY_LBL, IDC_BORDEROPACITY,
+    IDC_LABELSPACING_LBL, IDC_LABELSPACING, IDC_CORNERSIZE_LBL, IDC_CORNERSIZE
+};
+static const int settingsTab2[] = {
+    IDC_GRP_BEHAVIOR_KEYBOARD, IDC_GRP_BEHAVIOR_MOUSE,
+    IDC_VISIBLEMODIFIER, IDC_VISIBLESHIFT,
+    IDC_ONLYCOMMANDKEYS, IDC_KEYAUTOREPEAT, IDC_MOUSECAPTURING,
+    IDC_MOUSECAPTURINGMOD, IDC_MERGEMOUSEACTIONS, IDC_GRP_HOTKEY,
+    IDC_LBL_HOTKEY, IDC_TCKEY
+};
+static const int settingsTab3[] = {
+    IDC_GRP_SOUND, IDC_SOUNDENABLED, IDC_LBL_SOUND_THEME, IDC_SOUNDTHEME,
+    IDC_SOUNDTEST
+};
 
-    swprintf(tmp, 256, L"%d", labelSpacing);
-    SetDlgItemText(hwndDlg, IDC_LABELSPACING, tmp);
-    swprintf(tmp, 256, L"%d", maximumLines);
-    SetDlgItemText(hwndDlg, IDC_MAXIMUMLINES, tmp);
-    SetDlgItemText(hwndDlg, IDC_COMBSCHEME, comboChars);
+static void showControlArray(HWND hwndDlg, const int* ids, int count, BOOL show) {
+    for(int i = 0; i < count; i++) {
+        HWND h = GetDlgItem(hwndDlg, ids[i]);
+        if(h) {
+            ShowWindow(h, show ? SW_SHOW : SW_HIDE);
+        }
+    }
+}
+
+static void initSettingsTabs(HWND hwndDlg) {
+    HWND hTab = GetDlgItem(hwndDlg, IDC_SETTINGSTAB);
+    if(!hTab || TabCtrl_GetItemCount(hTab) > 0) {
+        return;
+    }
+    TCITEM tie;
+    memset(&tie, 0, sizeof(tie));
+    tie.mask = TCIF_TEXT;
+    tie.pszText = L"显示";
+    TabCtrl_InsertItem(hTab, 0, &tie);
+    tie.pszText = L"外观";
+    TabCtrl_InsertItem(hTab, 1, &tie);
+    tie.pszText = L"行为";
+    TabCtrl_InsertItem(hTab, 2, &tie);
+    tie.pszText = L"音效";
+    TabCtrl_InsertItem(hTab, 3, &tie);
+    SendMessage(hTab, WM_SETFONT, (WPARAM)SendMessage(hwndDlg, WM_GETFONT, 0, 0), TRUE);
+}
+
+static void showSettingsTab(HWND hwndDlg, int tab) {
+    HWND hTab = GetDlgItem(hwndDlg, IDC_SETTINGSTAB);
+    if(!hTab) {
+        return;
+    }
+    if(tab < 0 || tab > 3) {
+        tab = 0;
+    }
+    TabCtrl_SetCurSel(hTab, tab);
+    showControlArray(hwndDlg, settingsTab0, _countof(settingsTab0), tab == 0);
+    showControlArray(hwndDlg, settingsTab1, _countof(settingsTab1), tab == 1);
+    showControlArray(hwndDlg, settingsTab2, _countof(settingsTab2), tab == 2);
+    showControlArray(hwndDlg, settingsTab3, _countof(settingsTab3), tab == 3);
+    InvalidateRect(hwndDlg, NULL, TRUE);
+}
+
+// Size the gray page panel to the tab control's whole page area (including
+// its inset borders) so no white page background is left around it.
+static void positionPagePanel(HWND hwndDlg) {
+    HWND hTab = GetDlgItem(hwndDlg, IDC_SETTINGSTAB);
+    HWND hPanel = GetDlgItem(hwndDlg, IDC_PAGEPANEL);
+    if(!hTab || !hPanel) {
+        return;
+    }
+    RECT client, item;
+    GetClientRect(hTab, &client);
+    item.bottom = 24;
+    if(TabCtrl_GetItemCount(hTab) > 0) {
+        TabCtrl_GetItemRect(hTab, 0, &item);
+    }
+    RECT rc;
+    rc.left = -4;
+    rc.top = item.bottom;
+    rc.right = client.right + 4;
+    rc.bottom = client.bottom + 4;
+    MapWindowPoints(hTab, hwndDlg, (LPPOINT)&rc, 2);
+    SetWindowPos(hPanel, hTab, rc.left, rc.top,
+            rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+}
+
+// --- slider helpers ------------------------------------------------------
+static void initSlider(HWND hwndDlg, int id, int minVal, int maxVal, int val) {
+    HWND h = GetDlgItem(hwndDlg, id);
+    if(!h) {
+        return;
+    }
+    SendMessage(h, TBM_SETRANGE, TRUE, MAKELPARAM(minVal, maxVal));
+    int page = (maxVal - minVal) / 10;
+    if(page < 1) {
+        page = 1;
+    }
+    SendMessage(h, TBM_SETPAGESIZE, 0, page);
+    if(val < minVal) {
+        val = minVal;
+    }
+    if(val > maxVal) {
+        val = maxVal;
+    }
+    SendMessage(h, TBM_SETPOS, TRUE, val);
+}
+
+static int getSlider(HWND hwndDlg, int id) {
+    return (int)SendDlgItemMessage(hwndDlg, id, TBM_GETPOS, 0, 0);
+}
+
+static void updateSliderLabel(HWND hwndDlg, int labelId, LPCWSTR name, int sliderId) {
+    WCHAR buf[128];
+    swprintf(buf, 128, L"%s: %d", name, getSlider(hwndDlg, sliderId));
+    SetDlgItemText(hwndDlg, labelId, buf);
+}
+
+static void updateAllSliderLabels(HWND hwndDlg) {
+    updateSliderLabel(hwndDlg, IDC_KEYSTROKEDELAY_LBL, L"按键延迟(ms)", IDC_KEYSTROKEDELAY);
+    updateSliderLabel(hwndDlg, IDC_LINGERTIME_LBL, L"停留时间(ms)", IDC_LINGERTIME);
+    updateSliderLabel(hwndDlg, IDC_FADEDURATION_LBL, L"淡出时长(ms)", IDC_FADEDURATION);
+    updateSliderLabel(hwndDlg, IDC_TICKERWIDTH_LBL, L"宽度(%)", IDC_TICKERWIDTH);
+    updateSliderLabel(hwndDlg, IDC_BGOPACITY_LBL, L"背景不透明度(0-255)", IDC_BGOPACITY);
+    updateSliderLabel(hwndDlg, IDC_TEXTOPACITY_LBL, L"文字不透明度(0-255)", IDC_TEXTOPACITY);
+    updateSliderLabel(hwndDlg, IDC_BORDERSIZE_LBL, L"边框粗细", IDC_BORDERSIZE);
+    updateSliderLabel(hwndDlg, IDC_BORDEROPACITY_LBL, L"边框不透明度(0-255)", IDC_BORDEROPACITY);
+    updateSliderLabel(hwndDlg, IDC_LABELSPACING_LBL, L"标签间距", IDC_LABELSPACING);
+    updateSliderLabel(hwndDlg, IDC_CORNERSIZE_LBL, L"圆角大小", IDC_CORNERSIZE);
+}
+
+void renderSettingsData(HWND hwndDlg) {
+    initSlider(hwndDlg, IDC_KEYSTROKEDELAY, 0, 2000, previewLabelSettings.keyStrokeDelay);
+    initSlider(hwndDlg, IDC_LINGERTIME, 0, 5000, previewLabelSettings.lingerTime);
+    initSlider(hwndDlg, IDC_FADEDURATION, SHOWTIMER_INTERVAL*5, 2000, previewLabelSettings.fadeDuration);
+    initSlider(hwndDlg, IDC_BGOPACITY, 0, 255, previewLabelSettings.bgOpacity);
+    initSlider(hwndDlg, IDC_TEXTOPACITY, 0, 255, previewLabelSettings.textOpacity);
+    initSlider(hwndDlg, IDC_BORDEROPACITY, 0, 255, previewLabelSettings.borderOpacity);
+    initSlider(hwndDlg, IDC_BORDERSIZE, 0, 40, previewLabelSettings.borderSize);
+    initSlider(hwndDlg, IDC_CORNERSIZE, 0, 100, previewLabelSettings.cornerSize);
+    initSlider(hwndDlg, IDC_LABELSPACING, 0, 100, labelSpacing);
+    initSlider(hwndDlg, IDC_TICKERWIDTH, 5, 100, tickerWidthPercent);
+    updateAllSliderLabels(hwndDlg);
     CheckDlgButton(hwndDlg, IDC_VISIBLESHIFT, visibleShift ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_VISIBLEMODIFIER, visibleModifier ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MOUSECAPTURING, mouseCapturing ? BST_CHECKED : BST_UNCHECKED);
@@ -1970,37 +2109,26 @@ void renderSettingsData(HWND hwndDlg) {
     syncKeyCap3DControl(hwndDlg);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR), tickerDirection);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
-    swprintf(tmp, 256, L"%d", tickerWidthPercent);
-    SetDlgItemText(hwndDlg, IDC_TICKERWIDTH, tmp);
     CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
     refreshSoundThemeCombo(hwndDlg);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled);
 }
 void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
-    WCHAR tmp[256];
-    GetDlgItemText(hwndDlg, IDC_KEYSTROKEDELAY, tmp, 256);
-    lblSettings.keyStrokeDelay = _wtoi(tmp);
-    GetDlgItemText(hwndDlg, IDC_LINGERTIME, tmp, 256);
-    lblSettings.lingerTime = _wtoi(tmp);
-    GetDlgItemText(hwndDlg, IDC_FADEDURATION, tmp, 256);
-    lblSettings.fadeDuration = _wtoi(tmp);
+    lblSettings.keyStrokeDelay = getSlider(hwndDlg, IDC_KEYSTROKEDELAY);
+    lblSettings.lingerTime = getSlider(hwndDlg, IDC_LINGERTIME);
+    lblSettings.fadeDuration = getSlider(hwndDlg, IDC_FADEDURATION);
     if(lblSettings.fadeDuration < SHOWTIMER_INTERVAL*5) {
         lblSettings.fadeDuration = SHOWTIMER_INTERVAL*5;
     }
-    GetDlgItemText(hwndDlg, IDC_BGOPACITY, tmp, 256);
-    lblSettings.bgOpacity = _wtoi(tmp);
+    lblSettings.bgOpacity = getSlider(hwndDlg, IDC_BGOPACITY);
     lblSettings.bgOpacity = min(lblSettings.bgOpacity, 255);
-    GetDlgItemText(hwndDlg, IDC_TEXTOPACITY, tmp, 256);
-    lblSettings.textOpacity = _wtoi(tmp);
+    lblSettings.textOpacity = getSlider(hwndDlg, IDC_TEXTOPACITY);
     lblSettings.textOpacity = min(lblSettings.textOpacity, 255);
-    GetDlgItemText(hwndDlg, IDC_BORDEROPACITY, tmp, 256);
-    lblSettings.borderOpacity = _wtoi(tmp);
+    lblSettings.borderOpacity = getSlider(hwndDlg, IDC_BORDEROPACITY);
     lblSettings.borderOpacity = min(lblSettings.borderOpacity, 255);
-    GetDlgItemText(hwndDlg, IDC_BORDERSIZE, tmp, 256);
-    lblSettings.borderSize = _wtoi(tmp);
-    GetDlgItemText(hwndDlg, IDC_CORNERSIZE, tmp, 256);
-    lblSettings.cornerSize = _wtoi(tmp);
+    lblSettings.borderSize = getSlider(hwndDlg, IDC_BORDERSIZE);
+    lblSettings.cornerSize = getSlider(hwndDlg, IDC_CORNERSIZE);
 }
 DWORD previewTime = 0;
 #define PREVIEWTIMER_INTERVAL 5
@@ -2100,13 +2228,20 @@ static void drawPreviewCap(Graphics* g, RectF cap, const TickerCapStyle& cs, REA
     g->ResetClip();
 }
 static void previewLabel() {
-    RECT rt = {12, 58, 222, 238};
+    HWND hPreview = GetDlgItem(hDlgSettings, IDC_PREVIEWAREA);
+    if(!hPreview || !IsWindowVisible(hPreview)) {
+        return;
+    }
+    RECT rt;
+    GetClientRect(hPreview, &rt);
+    int rtWidth = rt.right;
+    int rtHeight = rt.bottom;
 
     getLabelSettings(hDlgSettings, previewLabelSettings);
     DWORD mg = previewLabelSettings.lingerTime+previewLabelSettings.fadeDuration+600;
     double r;
     if(previewTime < PREVIEWTIMER_INTERVAL || previewTime > mg) {
-        previewTime = mg;
+        previewTime = mg - 600; // start in the fully visible phase
     }
     if(previewTime > mg-600) {
         previewTime -= PREVIEWTIMER_INTERVAL;
@@ -2119,13 +2254,15 @@ static void previewLabel() {
         previewTime -= PREVIEWTIMER_INTERVAL;
         r = 1.0*previewTime/previewLabelSettings.fadeDuration;
     }
-    HDC hdc = GetDC(hDlgSettings);
-    int rtWidth = rt.right-rt.left;
-    int rtHeight = rt.bottom-rt.top;
+    HDC hdc = GetDC(hPreview);
     RectF rc(0, 0, (REAL)rtWidth, (REAL)rtHeight);
     HDC memDC = ::CreateCompatibleDC(hdc);
     HBITMAP memBitmap = ::CreateCompatibleBitmap(hdc, (int)rc.Width, (int)rc.Height);
     ::SelectObject(memDC,memBitmap);
+    // Clear the off-screen bitmap with the dialog background. Without this the
+    // transparent parts of the label preview (opacity 0) show up as black.
+    RECT previewBg = {0, 0, rtWidth, rtHeight};
+    FillRect(memDC, &previewBg, GetSysColorBrush(COLOR_BTNFACE));
     Graphics g(memDC);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
@@ -2171,36 +2308,41 @@ static void previewLabel() {
         SolidBrush textBrushPlus(Color(BR(textAlpha, previewLabelSettings.textColor)));
         g.DrawString(text, wcslen(text), &font, origin, &textBrushPlus);
     }
-    BitBlt(hdc, rt.left, rt.top, rtWidth, rtHeight, memDC, 0,0, SRCCOPY);
+    {
+        Pen previewBorder(Color(200, 200, 200));
+        g.DrawRectangle(&previewBorder, 0, 0, rtWidth - 1, rtHeight - 1);
+    }
+    BitBlt(hdc, 0, 0, rtWidth, rtHeight, memDC, 0,0, SRCCOPY);
     DeleteDC(memDC);
     DeleteObject(memBitmap);
     DeleteObject(hFont);
     DeleteObject(hLegendFont);
-    ReleaseDC(hDlgSettings, hdc);
+    ReleaseDC(hPreview, hdc);
 }
 
 BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    WCHAR tmp[256];
     switch (msg)
     {
         case WM_INITDIALOG:
             {
                 renderSettingsData(hwndDlg);
+                initSettingsTabs(hwndDlg);
+                positionPagePanel(hwndDlg);
+                showSettingsTab(hwndDlg, 0);
                 GetWindowRect(hwndDlg, &settingsDlgRect);
                 {
                     int dw = settingsDlgRect.right - settingsDlgRect.left;
                     int dh = settingsDlgRect.bottom - settingsDlgRect.top;
                     int x = desktopRect.left + ((desktopRect.right - desktopRect.left) - dw)/2;
-                    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - dh)/2;
+                    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - dh) * 45 / 100;
                     SetWindowPos(hwndDlg, 0, x, y, 0, 0, SWP_NOSIZE);
                 }
                 GetWindowRect(hwndDlg, &settingsDlgRect);
-                CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
                 CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
                 CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
                 CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置开关捕获快捷键（例如 Alt + B）。");
-                CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"输入 5-100，表示输入条占屏幕可用宽度的百分比。");
+                CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"拖动滑块设置 5-100，表示输入条占屏幕可用宽度的百分比。");
                 CreateToolTip(hwndDlg, IDC_KEYCAPFONT, L"勾选后键帽文字使用「选择字体」里的字体、粗细和「文字颜色」；不勾选则保持键盘印字效果。");
                 CreateToolTip(hwndDlg, IDC_KEYCAP3D, L"为键帽添加立体浮雕效果。立体键帽样式已内置立体效果，因此该开关会自动勾选并禁用。");
                 HWND hStyle = GetDlgItem(hwndDlg, IDC_KEYICONSTYLE);
@@ -2232,21 +2374,19 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 ComboBox_SetCurSel(hPos, tickerVertical);
             }
             return TRUE;
+        case WM_HSCROLL:
+            updateAllSliderLabels(hwndDlg);
+            return TRUE;
+        case WM_CTLCOLORSTATIC:
+            // All static controls (labels, group boxes, the page panel and the
+            // preview frame) live on the dialog face colour.
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
         case WM_NOTIFY:
-            switch (((LPNMHDR)lParam)->code)
-            {
-
-                case NM_CLICK:          // Fall through to the next case.
-                case NM_RETURN:
-                    {
-                        PNMLINK pNMLink = (PNMLINK)lParam;
-                        LITEM   item    = pNMLink->item;
-                        ShellExecute(NULL, L"open", item.szUrl, NULL, NULL, SW_SHOW);
-                        break;
-                    }
+            if(((LPNMHDR)lParam)->idFrom == IDC_SETTINGSTAB &&
+               ((LPNMHDR)lParam)->code == TCN_SELCHANGE) {
+                showSettingsTab(hwndDlg, TabCtrl_GetCurSel(GetDlgItem(hwndDlg, IDC_SETTINGSTAB)));
             }
-
-            break;
+            return TRUE;
         case WM_COMMAND:
             switch (LOWORD(wParam))
             {
@@ -2321,21 +2461,31 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         }
                     }
                     return TRUE;
+                case IDC_RESTOREDEFAULTS:
+                    if(MessageBox(hwndDlg, L"确定恢复所有设置为默认值吗？", L"恢复默认",
+                            MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        DeleteFile(iniFile);
+                        loadSettings();
+                        CopyMemory(&previewLabelSettings, &labelSettings, sizeof(previewLabelSettings));
+                        renderSettingsData(hwndDlg);
+                        updateCanvasSize(deskOrigin);
+                        createCanvas();
+                        prepareLabels();
+                        UnregisterHotKey(NULL, 1);
+                        if(tcModifiers != 0 && tcKey != 0) {
+                            RegisterHotKey(NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey);
+                        }
+                        saveSettings();
+                        showSettingsTab(hwndDlg, 0);
+                    }
+                    return TRUE;
                 case IDOK:
+                    getLabelSettings(hwndDlg, previewLabelSettings);
                     labelSettings = previewLabelSettings;
-                    GetDlgItemText(hwndDlg, IDC_LABELSPACING, tmp, 256);
-                    labelSpacing = _wtoi(tmp);
+                    labelSpacing = getSlider(hwndDlg, IDC_LABELSPACING);
                     if(labelSpacing > (DWORD)(desktopRect.bottom - desktopRect.top)/3) {
                         labelSpacing = (DWORD)(desktopRect.bottom - desktopRect.top)/3;
                     }
-                    GetDlgItemText(hwndDlg, IDC_MAXIMUMLINES, tmp, 256);
-                    maximumLines = _wtoi(tmp);
-                    if (maximumLines > MAXLABELS) {
-                        maximumLines = MAXLABELS;
-                    } else if (maximumLines == 0) {
-                        maximumLines = 1;
-                    }
-                    GetDlgItemText(hwndDlg, IDC_COMBSCHEME, comboChars, 4);
                     visibleShift = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_VISIBLESHIFT));
                     visibleModifier = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_VISIBLEMODIFIER));
                     mouseCapturing = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MOUSECAPTURING));
@@ -2390,8 +2540,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     if(tickerVertical < 0 || tickerVertical > 1) {
                         tickerVertical = 0;
                     }
-                    GetDlgItemText(hwndDlg, IDC_TICKERWIDTH, tmp, 256);
-                    tickerWidthPercent = _wtoi(tmp);
+                    tickerWidthPercent = getSlider(hwndDlg, IDC_TICKERWIDTH);
                     if(tickerWidthPercent < 5) {
                         tickerWidthPercent = 5;
                     }
@@ -2478,7 +2627,7 @@ static void positionSettingsDialog() {
     int w = rt.right - rt.left;
     int h = rt.bottom - rt.top;
     int x = desktopRect.left + ((desktopRect.right - desktopRect.left) - w) / 2;
-    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - h) / 2;
+    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - h) * 45 / 100;
     if(x < desktopRect.left) {
         x = desktopRect.left;
     }
@@ -2768,10 +2917,6 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     createCanvas();
     prepareLabels();
     ShowWindow(hMainWnd, SW_SHOW);
-    HFONT hlabelFont = CreateFont(20,10,0,0,FW_BLACK,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_OUTLINE_PRECIS,
-                CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY, VARIABLE_PITCH,TEXT("Arial"));
-    HWND hlink = GetDlgItem(hDlgSettings, IDC_SYSLINK1);
-    SendMessage(hlink, WM_SETFONT, (WPARAM)hlabelFont, TRUE);
 
     showTimer.OnTimedEvent = postTickerTick;
     showTimer.Start(SHOWTIMER_INTERVAL);
