@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TypeLens — Windows 按键显示与本地输入统计</title>
+  <meta name="description" content="TypeLens 是一款用于 Windows 的按键显示工具，可实时显示按键、组合键与鼠标操作，并在本机记录输入统计。提供安装版与便携版下载。">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">TypeLens<span>.</span></a>
+      <nav class="site-nav" aria-label="主导航">
+        <ul>
+          <li><a href="#screenshots">截图</a></li>
+          <li><a href="#features">功能</a></li>
+          <li><a href="#privacy">隐私</a></li>
+          <li><a href="#requirements">系统要求</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container">
+        <p class="eyebrow">Windows 7 SP1+ · 32 / 64 位 · 便携</p>
+        <h1>TypeLens</h1>
+        <p class="tagline">把按键实时显示在屏幕上，并在本机记录输入统计。</p>
+        <p class="subtitle" lang="en">Enhanced Keystroke Visualizer for Windows</p>
+        <p class="version">版本 3.0.1</p>
+
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/JiGuilin/TypeLens/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 20h14"/>
+            </svg>
+            <span>下载安装版<span class="asset">TypeLens-Setup-3.0.1.exe</span></span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/JiGuilin/TypeLens/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 20h14"/>
+            </svg>
+            <span>下载便携版<span class="asset">TypeLens-Portable-3.0.1.zip</span></span>
+          </a>
+        </div>
+
+        <p class="note">
+          两个按钮都指向 Releases 页面。安装版为当前用户安装，不需要管理员权限；便携版解压后直接运行。
+          同一页面提供 <a href="https://github.com/JiGuilin/TypeLens/releases/latest">SHA256SUMS.txt</a> 用于校验下载文件。
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="screenshots">
+      <div class="container">
+        <h2>界面截图</h2>
+        <p class="section-intro">按键显示、设置、统计与关于窗口的实际界面。</p>
+
+        <div class="screens-grid">
+          <figure class="shot">
+            <img src="screenshots/overlay.png" alt="按键显示效果：桌面上实时显示最近按下的按键">
+            <figcaption>按键显示：叠加在桌面或录屏画面上的按键提示</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/settings.png" alt="设置窗口：显示、外观、行为、音效与统计选项">
+            <figcaption>设置窗口：外观、行为、音效与统计选项</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/statistics.png" alt="统计窗口：按键次数、快捷键排行、每小时分布与键盘热力图，应用列已模糊">
+            <figcaption>统计窗口：按键次数、快捷键排行、每小时分布与 ANSI 104 热力图（应用列已模糊）</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/about.png" alt="关于窗口：版本、许可证与项目信息">
+            <figcaption>关于窗口：版本、许可证与项目信息</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <h2>功能</h2>
+        <p class="section-intro">按键显示与使用统计相互独立：隐藏屏幕显示时，统计和音效仍可继续运行。</p>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <h3>按键显示</h3>
+            <ul>
+              <li>键帽样式、字体、颜色、位置、停留时间与淡入淡出均可调整</li>
+              <li>显示 Ctrl / Alt / Shift / Win 组合键</li>
+              <li>显示鼠标左键、右键、中键、侧键点击与滚轮方向</li>
+              <li>可选的小键盘与 Caps Lock 状态提示</li>
+              <li>显示窗口始终置顶，且不会抢走当前窗口的焦点</li>
+              <li>支持多显示器</li>
+            </ul>
+          </article>
+
+          <article class="feature-card">
+            <h3>显示开关</h3>
+            <ul>
+              <li>默认快捷键 Ctrl + Alt + B 隐藏或恢复屏幕按键</li>
+              <li>隐藏显示时，音效与统计照常运行，适合安静录制</li>
+              <li>也可以从托盘菜单切换「显示按键」</li>
+              <li>开关状态会被保存，重启后保持</li>
+            </ul>
+          </article>
+
+          <article class="feature-card">
+            <h3>使用统计</h3>
+            <ul>
+              <li>今日 / 本周 / 本月 / 全部四个时间范围</li>
+              <li>按键次数、快捷键组合排行、鼠标点击与滚轮次数</li>
+              <li>活跃时长、WPM 输入速度与每小时输入分布柱状图</li>
+              <li>ANSI 104 键盘热力图</li>
+              <li>按应用统计，只记录前台进程名</li>
+              <li>CSV 导出，Excel 可直接打开</li>
+              <li>留存 3 / 6 / 12 个月或永久保留，并支持手动清理</li>
+            </ul>
+          </article>
+
+          <article class="feature-card">
+            <h3>其他</h3>
+            <ul>
+              <li>键盘与鼠标音效主题，可一键静音</li>
+              <li>开机自启、托盘常驻、单实例运行</li>
+              <li>便携：单个 exe，配置与数据保存在程序目录</li>
+              <li>不依赖 .NET Framework，也不需要额外安装 VC++ 运行库</li>
+              <li>支持 <code>--version</code> 与 <code>--help</code> 命令行参数</li>
+              <li>没有网络代码，统计不会离开本机</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="privacy">
+      <div class="container">
+        <h2>隐私</h2>
+        <p class="section-intro">TypeLens 的统计全部在本机完成：没有网络代码，没有遥测，也不需要账号。</p>
+
+        <div class="privacy-box">
+          <p>
+            统计数据保存在程序目录的 <code>typelens.stats</code>；如果程序目录不可写，则回退到
+            <code>%APPDATA%\TypeLens\typelens.stats</code>。按键只按虚拟键码计数，应用只记录前台进程名。
+          </p>
+          <p><strong>不会记录：</strong></p>
+          <ul>
+            <li>输入的文本内容、按键先后顺序</li>
+            <li>窗口标题、文件名、剪贴板内容</li>
+            <li>注入的输入事件（自动化脚本、远程桌面、按键宏）</li>
+            <li>按住不放产生的自动重复</li>
+          </ul>
+          <p>
+            关闭「启用统计」后不再写入新数据，已有数据保留。删除 <code>typelens.stats</code>
+            或在统计窗口执行清理，即可删除本机记录。
+          </p>
+          <p>
+            完整说明见 <a href="privacy.html">隐私政策</a>，
+            统计字段与口径见
+            <a href="https://github.com/JiGuilin/TypeLens/blob/master/docs/statistics.md">统计功能说明</a>。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="requirements">
+      <div class="container">
+        <h2>系统要求</h2>
+        <div class="table-wrap">
+          <table>
+            <tbody>
+              <tr>
+                <th scope="row">操作系统</th>
+                <td>Windows 7 SP1 及以上</td>
+              </tr>
+              <tr>
+                <th scope="row">架构</th>
+                <td>32 位 / 64 位</td>
+              </tr>
+              <tr>
+                <th scope="row">运行库</th>
+                <td>无需 .NET Framework，无需额外安装 VC++ 运行库</td>
+              </tr>
+              <tr>
+                <th scope="row">安装方式</th>
+                <td>安装版按当前用户安装，不需要管理员权限；另有免安装的便携版</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="license">
+      <div class="container">
+        <h2>许可证与致谢</h2>
+        <p>
+          TypeLens 以 MIT 许可证发布，基于 Brook Hong 的
+          <a href="https://github.com/brookhong/KeyCastOW">KeyCastOW</a>
+          （MIT License，Copyright (c) 2014 Brook Hong）。
+          再分发时请保留原作者的版权声明与许可文本。
+        </p>
+        <p>
+          完整许可文本见仓库中的
+          <a href="https://github.com/JiGuilin/TypeLens/blob/master/LICENSE">LICENSE</a>。
+          3.0.1 的发布说明见
+          <a href="https://github.com/JiGuilin/TypeLens/blob/master/docs/release-notes/v3.0.1.md">v3.0.1 release notes</a>。
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-inner">
+        <ul class="footer-links">
+          <li><a href="privacy.html">隐私政策</a></li>
+          <li><a href="code-signing.html">代码签名策略</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens">GitHub 仓库</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens/releases/latest">Releases</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens/issues">问题反馈</a></li>
+        </ul>
+        <p>TypeLens 3.0.1 · MIT License</p>
+      </div>
+      <p class="footer-note">
+        本页面不加载第三方脚本、统计代码或网络字体。
+      </p>
+    </div>
+  </footer>
+</body>
+</html>

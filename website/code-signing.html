@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>代码签名策略 — TypeLens</title>
+  <meta name="description" content="TypeLens 代码签名现状与计划：当前发布包尚未签名，项目正在申请 SignPath Foundation；获批后将通过 SignPath.io 签名。">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html">TypeLens<span>.</span></a>
+      <nav class="site-nav" aria-label="主导航">
+        <ul>
+          <li><a href="index.html">首页</a></li>
+          <li><a href="privacy.html">隐私政策</a></li>
+          <li><a href="code-signing.html">代码签名策略</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="page">
+    <div class="container">
+      <p class="back-link"><a href="index.html">← 返回首页</a></p>
+      <h1>代码签名策略</h1>
+      <p class="lead">Code signing policy · 当前状态、申请计划与签名范围</p>
+      <p class="meta">最后更新：2026-11-29</p>
+
+      <div class="callout">
+        <strong>当前状态：发布包尚未进行代码签名。</strong>
+        TypeLens 3.0.1 及更早的公开版本没有附加数字签名，因此 Windows SmartScreen 可能显示「未知发布者」提示。
+        这是当前阶段的预期行为，不代表文件被篡改。可以使用 Release 页面提供的
+        <a href="https://github.com/JiGuilin/TypeLens/releases/latest">SHA256SUMS.txt</a> 校验下载文件。
+      </div>
+
+      <h2>一、当前状态</h2>
+      <p>
+        截至 3.0.1，所有 Release 资产（安装包与便携版压缩包）均未签名。本页面不会将任何现有版本描述为「已签名」。
+        在签名正式启用之前，Windows 可能显示未知发布者警告，企业安全软件也可能对未签名的可执行文件采取额外限制。
+      </p>
+
+      <h2>二、申请计划</h2>
+      <p>
+        项目正在申请 SignPath Foundation 的免费开源代码签名服务。申请结果与时间取决于 SignPath Foundation 的审核，
+        目前没有确定的获批日期。申请通过后，后续发布包将通过 SignPath.io 签名，证书由 SignPath Foundation 签发。
+      </p>
+
+      <h2>三、签名启用后的策略</h2>
+      <p>以下内容为签名获批并实际启用后的正式策略，目前尚未生效：</p>
+      <p class="meta" lang="en">Policy once signing is active:</p>
+      <blockquote class="policy" lang="en">
+        <strong>Free code signing provided by SignPath.io, certificate by SignPath Foundation</strong>
+      </blockquote>
+      <p>中文含义：免费代码签名由 SignPath.io 提供，证书由 SignPath Foundation 签发。</p>
+
+      <h2>四、签名范围</h2>
+      <ul>
+        <li>仅对由本仓库的 GitHub Actions 工作流构建的发布包提交签名。</li>
+        <li>
+          构建来自 GitHub 托管的运行器，源代码来自
+          <a href="https://github.com/JiGuilin/TypeLens">https://github.com/JiGuilin/TypeLens</a>。
+        </li>
+        <li>不会为本地手工构建、其他仓库、分支或第三方修改版签名。</li>
+        <li>签名请求由本仓库的发布流程发起，并在提交前核对构建来源与变更内容。</li>
+      </ul>
+
+      <h2>五、团队角色</h2>
+      <p>本项目为单人维护的开源项目，以下角色均由仓库所有者担任：</p>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">Authors</th>
+              <td>仓库所有者（<a href="https://github.com/JiGuilin">JiGuilin</a>）：负责代码提交与发布构建。</td>
+            </tr>
+            <tr>
+              <th scope="row">Reviewers</th>
+              <td>仓库所有者：负责审核代码变更与构建配置。</td>
+            </tr>
+            <tr>
+              <th scope="row">Approvers</th>
+              <td>仓库所有者：负责批准签名请求。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        签名启用后，批准签名请求前会确认构建来自本仓库的 GitHub Actions，并检查对应提交与发布内容。
+      </p>
+
+      <h2>六、隐私</h2>
+      <p>
+        TypeLens 不包含网络代码，不收集遥测，统计只保存在本机。数据处理方式见
+        <a href="privacy.html">隐私政策</a>。
+      </p>
+
+      <h2 lang="en" id="english">Code signing policy (English)</h2>
+      <div class="english" lang="en">
+        <p>
+          <strong>Current status:</strong> Public TypeLens releases are not code signed yet, including version 3.0.1.
+          Windows SmartScreen may therefore show an “Unknown publisher” warning. This is expected at this stage.
+          Downloads can be verified with <code>SHA256SUMS.txt</code> from the release page.
+        </p>
+        <p>
+          The project is applying to the SignPath Foundation. Once accepted, releases will be signed via
+          SignPath.io with a certificate issued to SignPath Foundation. There is no confirmed approval date yet.
+        </p>
+        <p><strong>Policy once signing is active:</strong></p>
+        <blockquote class="policy">
+          Free code signing provided by SignPath.io, certificate by SignPath Foundation
+        </blockquote>
+        <p>
+          Only release builds produced by GitHub Actions from this repository
+          (<a href="https://github.com/JiGuilin/TypeLens">github.com/JiGuilin/TypeLens</a>) are submitted for signing.
+          Local manual builds, other repositories, branches and third-party modified versions are not signed.
+        </p>
+        <p>
+          Team roles: Authors, Reviewers and Approvers are all the repository owner, since this is a
+          single-maintainer project. Signing requests are checked against the build source and release contents
+          before approval.
+        </p>
+        <p>
+          TypeLens has no network code and no telemetry. See the
+          <a href="privacy.html">privacy policy</a> for details on local data handling.
+        </p>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-inner">
+        <ul class="footer-links">
+          <li><a href="index.html">首页</a></li>
+          <li><a href="privacy.html">隐私政策</a></li>
+          <li><a href="code-signing.html">代码签名策略</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens">GitHub 仓库</a></li>
+          <li><a href="https://github.com/JiGuilin/TypeLens/releases/latest">Releases</a></li>
+        </ul>
+        <p>TypeLens 3.0.1 · MIT License</p>
+      </div>
+      <p class="footer-note">
+        本页面不加载第三方脚本、统计代码或网络字体。
+      </p>
+    </div>
+  </footer>
+</body>
+</html>

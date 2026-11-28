@@ -9,6 +9,8 @@
 > keystrokes on screen and keeps local usage statistics (keys, shortcuts, mouse,
 > apps, WPM). Portable, no runtime dependencies, nothing is uploaded.
 
+项目主页：https://jiguilin.github.io/TypeLens/
+
 ## 界面截图
 
 **按键显示（可叠加在录屏画面上）**
