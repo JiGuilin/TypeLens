@@ -1,0 +1,67 @@
+# 构建与打包
+
+给开发者看的说明，普通使用不需要看这里。
+
+## 环境要求
+
+* Visual Studio 2015 及以上，或 Visual Studio Build Tools（需包含 MSBuild 与 C++ 工具集）
+* 打包安装程序需要 Inno Setup 6 或 7
+
+## 构建
+
+```
+build.bat             :: Release
+build.bat Debug       :: Debug
+```
+
+`build.bat` 通过 `vswhere` 查找 MSBuild，自动匹配本机已安装的 PlatformToolset，构建完成后把 `sound` 复制到输出目录。
+
+也可以手动构建：
+
+```
+msbuild typelens.vcxproj /p:Configuration=Release /p:Platform=Win32
+```
+
+输出：`Release\typelens.exe`（静态链接 C 运行库，不依赖 VC++ 运行库）。
+
+## 目录与文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `typelens.cpp` / `typelens.h` | 主程序：窗口、托盘、设置界面、统计界面 |
+| `keylog.cpp` / `keylog.h` | 全局键盘与鼠标钩子 |
+| `stats.cpp` / `stats.h` | 统计引擎：记录、快照、留存、CSV 导出 |
+| `resource.h` | 控件与资源 ID |
+| `typelens.rc` | 对话框与版本资源 |
+| `typelens.ico` | 程序图标（16–256 多尺寸） |
+| `typelens.exe.manifest` | 公共控件 v6 / 应用清单 |
+| `typelens.vcxproj` | MSBuild 项目（Win32） |
+| `build.bat` | 构建脚本 |
+| `installer/` | 安装脚本与 Inno Setup 脚本 |
+| `sound/` | 音效主题，随程序分发 |
+| `docs/` | 文档 |
+| `Release/` | 构建输出（未纳入版本控制） |
+
+## 打包
+
+两种方式，详见 `installer/README.md`：
+
+| 方式 | 命令 | 输出 |
+| --- | --- | --- |
+| 用户级安装脚本 | `installer\install.cmd` | 直接装到 `%LOCALAPPDATA%\Programs\TypeLens` |
+| 单文件安装包 | `installer\build-installer.bat` | `Release\TypeLens-Setup-3.0.0.exe` |
+
+`build-installer.bat` 会自动查找 Inno Setup 7 / 6，也可以显式传入编译器路径：
+
+```
+build-installer.bat "C:\Program Files\Inno Setup 7\ISCC.exe"
+```
+
+## 版本号
+
+发布新版本时需要同步修改：
+
+* `typelens.rc` 中 VERSIONINFO 的 FileVersion / ProductVersion
+* `installer/typelens.iss` 顶部的 `MyAppVersion` 与 `VersionInfoVersion`
+* `installer/install.ps1` 中的 `$appVersion`
+* 安装包输出名（`OutputBaseFilename`）随版本号变化
