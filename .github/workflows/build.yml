@@ -33,6 +33,22 @@ jobs:
           "Company     : $($v.CompanyName)"
           "Size        : " + [math]::Round((Get-Item "Release\typelens.exe").Length / 1KB) + " KB"
 
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $exe = "Release\typelens.exe"
+          $expected = "TypeLens " + (Get-Item $exe).VersionInfo.ProductVersion
+          $out = Join-Path $env:RUNNER_TEMP "version.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList "--version" -RedirectStandardOutput $out -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "typelens.exe --version exited with code $($p.ExitCode)"
+          }
+          $text = (Get-Content -LiteralPath $out -Raw).Trim()
+          if ($text -ne $expected) {
+            throw "Unexpected --version output: '$text' (expected '$expected')"
+          }
+          Write-Host "smoke test: $text"
+
       - name: Install Inno Setup
         shell: pwsh
         run: |

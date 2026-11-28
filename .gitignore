@@ -1,6 +1,5 @@
 # Build output
 /Release/
-/keycastow/
 /typelens/
 *.user
 *.sdf

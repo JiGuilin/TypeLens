@@ -79,8 +79,15 @@ jobs:
           }
           $zip = "Release\TypeLens-Portable-$version.zip"
           Remove-Item $zip -ErrorAction SilentlyContinue
-          Compress-Archive -Path "Release\typelens.exe", "Release\sound", "LICENSE" -DestinationPath $zip
-          Get-ChildItem $setup, $zip | ForEach-Object {
+          $readme = Join-Path $env:RUNNER_TEMP "README.txt"
+          Copy-Item "docs\portable-readme.txt" $readme -Force
+          Compress-Archive -Path "Release\typelens.exe", "Release\sound", "LICENSE", $readme -DestinationPath $zip
+          $hashLines = foreach ($f in @($setup, $zip)) {
+            $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower()
+            "$hash  $(Split-Path -Leaf $f)"
+          }
+          Set-Content "Release\SHA256SUMS.txt" -Value $hashLines -Encoding ASCII
+          Get-ChildItem $setup, $zip, "Release\SHA256SUMS.txt" | ForEach-Object {
             "{0}  {1:N1} KB" -f $_.Name, ($_.Length / 1KB)
           }
 
@@ -107,6 +114,7 @@ jobs:
           }
           $ghArgs += @(
             "Release\TypeLens-Setup-$version.exe",
-            "Release\TypeLens-Portable-$version.zip"
+            "Release\TypeLens-Portable-$version.zip",
+            "Release\SHA256SUMS.txt"
           )
           gh @ghArgs

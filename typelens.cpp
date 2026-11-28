@@ -4712,12 +4712,77 @@ LONG __stdcall MyUnhandledExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// ---------------------------------------------------------------------------
+// Command line: --version / --help
+// The app is a GUI subsystem binary, so only write when the process actually
+// has somewhere to write to (started from cmd/PowerShell or with a redirected
+// handle). When launched normally there is no console and nothing is printed.
+// ---------------------------------------------------------------------------
+static void writeConsole(LPCWSTR text) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if(h == NULL || h == INVALID_HANDLE_VALUE) {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        h = GetStdHandle(STD_OUTPUT_HANDLE);
+    }
+    if(h == NULL || h == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    int len = (int)wcslen(text);
+    DWORD written = 0;
+    if(GetFileType(h) == FILE_TYPE_CHAR) {
+        WriteConsoleW(h, text, (DWORD)len, &written, NULL);
+        return;
+    }
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, text, len, NULL, 0, NULL, NULL);
+    if(bytes <= 0) {
+        return;
+    }
+    std::vector<char> buf((size_t)bytes);
+    WideCharToMultiByte(CP_UTF8, 0, text, len, &buf[0], bytes, NULL, NULL);
+    WriteFile(h, &buf[0], (DWORD)bytes, &written, NULL);
+}
+
+// Returns TRUE when the command line was handled and the process should exit.
+static BOOL handleCommandLine(int *exitCode) {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if(argv == NULL) {
+        return FALSE;
+    }
+    BOOL handled = FALSE;
+    if(argc >= 2) {
+        LPCWSTR arg = argv[1];
+        if(!_wcsicmp(arg, L"--version") || !_wcsicmp(arg, L"-v")) {
+            writeConsole(L"TypeLens " TYPELENS_VERSION_STRING "\n");
+            *exitCode = 0;
+            handled = TRUE;
+        } else if(!_wcsicmp(arg, L"--help") || !_wcsicmp(arg, L"-h")
+                || !_wcsicmp(arg, L"/?")) {
+            writeConsole(L"TypeLens " TYPELENS_VERSION_STRING "\n"
+                L"Enhanced keystroke visualizer for Windows.\n\n"
+                L"Usage: typelens.exe [options]\n\n"
+                L"  -v, --version  Show the version and exit\n"
+                L"  -h, --help     Show this help and exit\n\n"
+                L"Without options TypeLens runs in the notification area.\n");
+            *exitCode = 0;
+            handled = TRUE;
+        }
+    }
+    LocalFree(argv);
+    return handled;
+}
+
 int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
         LPSTR lpszArgs, int nWinMode)
 {
     MSG        msg;
 
     hInstance = hThisInst;
+
+    int cmdExit = 0;
+    if(handleCommandLine(&cmdExit)) {
+        return cmdExit;
+    }
 
     HANDLE hSingleInstance = CreateMutexW(NULL, FALSE, L"Local\\TypeLens_SingleInstance");
     if(hSingleInstance && GetLastError() == ERROR_ALREADY_EXISTS) {
