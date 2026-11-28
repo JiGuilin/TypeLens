@@ -35,10 +35,20 @@ struct KeyLabel {
     DWORD reveal;
     int time;
     BOOL fade;
+    // Cached MeasureString result for the currently visible substring. The
+    // ticker redraws ~25 times per second, and remeasuring every chunk twice
+    // per frame was one of the main costs of the 3D keycap effect.
+    DWORD measuredLen;
+    const Font *measuredFont;
+    REAL measuredWidth, measuredHeight;
     KeyLabel() {
         text = textBuffer;
         length = 0;
         reveal = 0;
+        measuredLen = (DWORD)-1;
+        measuredFont = NULL;
+        measuredWidth = 0;
+        measuredHeight = 0;
     }
 };
 
@@ -72,6 +82,9 @@ BOOL draggableLabel = FALSE;
 #define TICKER_TOP_MARGIN    12
 BOOL tickerMode = TRUE;
 REAL tickerLabelHeight = 0;
+// Set when something other than the fade animation changed the ticker (new
+// text, settings, font) so the next timer tick pushes a fresh frame.
+BOOL tickerForceRedraw = TRUE;
 static WCHAR *tickerAlloc = textBuffer;
 // 0 = appears from the right (right-to-left), 1 = from the left (left-to-right)
 int tickerDirection = 0;
@@ -559,16 +572,82 @@ static void tickerBandRect(RectF &band) {
     }
     band.Width = w;
     if(tickerLabelHeight > 0) {
-        if(tickerVertical == 1) {
-            band.Y = (REAL)TICKER_TOP_MARGIN;
-        } else {
-            band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN);
+        // Reserve enough room above/below the band for the shadow and glow so
+        // they are not clipped, and so the layered window stays small.
+        REAL padUp = (REAL)TICKER_TOP_MARGIN;
+        REAL padDown = (REAL)TICKER_BOTTOM_MARGIN;
+        REAL glowPad = (REAL)labelSettings.borderSize + 8;
+        if(padUp < glowPad) {
+            padUp = glowPad;
         }
+        if(padDown < glowPad) {
+            padDown = glowPad;
+        }
+        band.Y = (tickerVertical == 1) ? padUp
+                : (REAL)canvasSize.cy - tickerLabelHeight - padDown;
         band.Height = tickerLabelHeight;
     } else {
         band.Y = (tickerVertical == 1) ? 0.0f : (REAL)(canvasSize.cy - 1);
         band.Height = 1;
     }
+}
+// The main layered window only needs to cover the ticker band. Keeping it at
+// desktop height made every 40 ms frame clear and upload a full-screen ARGB
+// surface, which is what made the 3D styles feel sluggish on large monitors.
+static void sizeTickerCanvas() {
+    if(!tickerMode) {
+        return;
+    }
+    REAL padUp = (REAL)TICKER_TOP_MARGIN;
+    REAL padDown = (REAL)TICKER_BOTTOM_MARGIN;
+    REAL glowPad = (REAL)labelSettings.borderSize + 8;
+    if(padUp < glowPad) {
+        padUp = glowPad;
+    }
+    if(padDown < glowPad) {
+        padDown = glowPad;
+    }
+    canvasSize.cx = desktopRect.right - desktopRect.left;
+    canvasSize.cy = (LONG)(tickerLabelHeight + padUp + padDown);
+    canvasOrigin.x = desktopRect.left;
+    canvasOrigin.y = (tickerVertical == 1)
+            ? desktopRect.top
+            : desktopRect.bottom - canvasSize.cy;
+}
+// Cached text measurement: the same chunk is measured twice per frame (once
+// for layout, once for centering the legend), and remains unchanged while it
+// is merely being held on screen.
+static void measureChunk(KeyLabel &kl, DWORD len, const Font* font, REAL &w, REAL &h) {
+    if(kl.measuredLen != len || kl.measuredFont != font) {
+        if(len > 0) {
+            RectF box;
+            gCanvas->MeasureString(kl.text, (INT)len, font, PointF(0, 0), &box);
+            kl.measuredWidth = box.Width;
+            kl.measuredHeight = box.Height;
+        } else {
+            kl.measuredWidth = 0;
+            kl.measuredHeight = 0;
+        }
+        kl.measuredLen = len;
+        kl.measuredFont = font;
+    }
+    w = kl.measuredWidth;
+    h = kl.measuredHeight;
+}
+// Highest opacity ratio among the visible chunks; used to skip frames when
+// nothing fades or reveals.
+static REAL tickerOpacity() {
+    REAL r = 0;
+    for(DWORD i = 0; i < labelCount; i++) {
+        REAL ri = 1.0f*keyLabels[i].time/labelSettings.fadeDuration;
+        if(ri > 1.0f) {
+            ri = 1.0f;
+        }
+        if(ri > r) {
+            r = ri;
+        }
+    }
+    return r;
 }
 static void tickerPruneDead() {
     DWORD n = 0;
@@ -581,6 +660,10 @@ static void tickerPruneDead() {
                 keyLabels[n].time = keyLabels[i].time;
                 keyLabels[n].fade = keyLabels[i].fade;
                 keyLabels[n].rect = keyLabels[i].rect;
+                keyLabels[n].measuredLen = keyLabels[i].measuredLen;
+                keyLabels[n].measuredFont = keyLabels[i].measuredFont;
+                keyLabels[n].measuredWidth = keyLabels[i].measuredWidth;
+                keyLabels[n].measuredHeight = keyLabels[i].measuredHeight;
             }
             n++;
         }
@@ -592,13 +675,17 @@ static void tickerPruneDead() {
 }
 void eraseLabel(int i) {
     if(tickerMode) {
-        // Clear the whole canvas: keycap shadows/glow can extend past the
-        // ticker band, and Graphics::Clear honours the clip region, so a
-        // band-sized clear leaves ghost trails behind.
-        RectF rc(0, 0, (REAL)canvasSize.cx, (REAL)canvasSize.cy);
-        gCanvas->SetClip(rc);
-        gCanvas->Clear(clearColor);
-        gCanvas->ResetClip();
+        // Clear only the ticker canvas (band + shadow/glow padding) instead of
+        // the whole desktop-sized bitmap. SourceCopy is required: a normal
+        // transparent fill would leave the previous frame untouched. Graphics
+        // ::Clear can ignore the clip region, so the rectangle is filled
+        // explicitly instead.
+        CompositingMode oldMode = gCanvas->GetCompositingMode();
+        gCanvas->SetCompositingMode(CompositingModeSourceCopy);
+        SolidBrush clearBrush(clearColor);
+        gCanvas->FillRectangle(&clearBrush, 0.0f, 0.0f,
+                (REAL)canvasSize.cx, (REAL)canvasSize.cy);
+        gCanvas->SetCompositingMode(oldMode);
         return;
     }
     RectF &rt = keyLabels[i].rect;
@@ -1074,10 +1161,8 @@ static REAL measureTickerLabelHeight() {
 // Draws every ticker chunk as its own label, flowing from the right edge to
 // the left. Chunks are separated by `labelSpacing` pixels.
 static REAL tickerMaxWidth();
-static REAL tickerContentWidth();
 static void tickerResetLine();
 static void drawTicker() {
-    tickerLabelHeight = measureTickerLabelHeight();
     tickerPruneDead();
     eraseLabel(0);
 
@@ -1086,22 +1171,8 @@ static void drawTicker() {
     if(labelCount == 0) {
         return;
     }
-    // The configured width may have shrunk below the current content.
-    if(tickerContentWidth() > tickerMaxWidth()) {
-        tickerResetLine();
-        return;
-    }
 
-    REAL r = 0;
-    for(DWORD i = 0; i < labelCount; i++) {
-        REAL ri = 1.0f*keyLabels[i].time/labelSettings.fadeDuration;
-        if(ri > 1.0f) {
-            ri = 1.0f;
-        }
-        if(ri > r) {
-            r = ri;
-        }
-    }
+    REAL r = tickerOpacity();
 
     int bgAlpha = (int)(r*labelSettings.bgOpacity);
     int textAlpha = (int)(r*labelSettings.textOpacity);
@@ -1113,8 +1184,9 @@ static void drawTicker() {
     REAL gap = (REAL)labelSpacing;
     REAL bandLeft = band.X + labelSettings.borderSize;
     REAL bandRight = band.X + band.Width - labelSettings.borderSize;
-    REAL xs[MAXLABELS];
-    REAL ws[MAXLABELS];
+    REAL xs[MAXLABELS], ws[MAXLABELS], tws[MAXLABELS], ths[MAXLABELS];
+    const Font* tfs[MAXLABELS];
+    REAL totalW = 0;
 
     if(tickerDirection == 0) {
         // newest chunk sits at the right edge, older chunks push left
@@ -1125,17 +1197,25 @@ static void drawTicker() {
             DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
             int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
             DWORD measureLen = mouseKind ? kl.length : vis;
-            RectF box;
+            const Font* tf = tickerFontFor(kl.text, kl.length);
+            REAL tw = 0, th = 0;
             if(measureLen > 0) {
-                gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
+                measureChunk(kl, measureLen, tf, tw, th);
             }
-            REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
+            REAL w = tickerChunkWidth(kl.text, kl.length, tw);
             if(w < labelSettings.cornerSize + 1) {
                 w = (REAL)labelSettings.cornerSize + 1;
             }
             REAL x = cursor - w;
             xs[i] = x;
             ws[i] = w;
+            tws[i] = tw;
+            ths[i] = th;
+            tfs[i] = tf;
+            totalW += w;
+            if(i + 1 < labelCount) {
+                totalW += gap;
+            }
             kl.rect = RectF(x, band.Y, w, band.Height);
             cursor = x - gap;
         }
@@ -1147,19 +1227,33 @@ static void drawTicker() {
             DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
             int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
             DWORD measureLen = mouseKind ? kl.length : vis;
-            RectF box;
+            const Font* tf = tickerFontFor(kl.text, kl.length);
+            REAL tw = 0, th = 0;
             if(measureLen > 0) {
-                gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
+                measureChunk(kl, measureLen, tf, tw, th);
             }
-            REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
+            REAL w = tickerChunkWidth(kl.text, kl.length, tw);
             if(w < labelSettings.cornerSize + 1) {
                 w = (REAL)labelSettings.cornerSize + 1;
             }
             xs[i] = cursor;
             ws[i] = w;
+            tws[i] = tw;
+            ths[i] = th;
+            tfs[i] = tf;
+            totalW += w;
+            if(i + 1 < labelCount) {
+                totalW += gap;
+            }
             kl.rect = RectF(cursor, band.Y, w, band.Height);
             cursor += w + gap;
         }
+    }
+
+    // The configured width may have shrunk below the current content.
+    if(totalW > tickerMaxWidth()) {
+        tickerResetLine();
+        return;
     }
 
     // one continuous bar behind all chunks so the spacing between them is
@@ -1183,18 +1277,57 @@ static void drawTicker() {
         drawLabelFrame(gCanvas, &penPlus, &brushPlus, barRect, (REAL)labelSettings.cornerSize);
     }
 
-    for(DWORD i = 0; i < labelCount; i++) {
-        DWORD vis = (keyLabels[i].reveal < keyLabels[i].length) ? keyLabels[i].reveal : keyLabels[i].length;
-        int mouseKind = keyIconStyle ? tickerMouseKind(keyLabels[i].text, keyLabels[i].length) : 0;
-        if(vis == 0 && mouseKind == 0) {
-            continue;
+    // In keycap mode every visible chunk gets a cap, so the 3D styles also
+    // apply to normal typed text (not just special keys).
+    if(keyIconStyle) {
+        // The cap style and its colors are identical for every chunk in a
+        // frame, so build the pens/brushes once instead of per chunk.
+        TickerCapStyle cs = getTickerCapStyle();
+        Color top((BYTE)(cs.top.GetA()*r), cs.top.GetR(), cs.top.GetG(), cs.top.GetB());
+        Color bottom((BYTE)(cs.bottom.GetA()*r), cs.bottom.GetR(), cs.bottom.GetG(), cs.bottom.GetB());
+        Color border((BYTE)(cs.border.GetA()*r), cs.border.GetR(), cs.border.GetG(), cs.border.GetB());
+        Color textCol((BYTE)(cs.text.GetA()*r), cs.text.GetR(), cs.text.GetG(), cs.text.GetB());
+        Color sideCol((BYTE)(cs.side.GetA()*r), cs.side.GetR(), cs.side.GetG(), cs.side.GetB());
+        Color hi((BYTE)(cs.highlight.GetA()*r), cs.highlight.GetR(), cs.highlight.GetG(), cs.highlight.GetB());
+        Color lo = capDarkenColor(border, 0.35f);
+
+        SolidBrush shBrush(Color((int)(r*70), 0, 0, 0));
+        Pen shPen(Color((int)(r*70), 0, 0, 0), 1.0f);
+        SolidBrush noBrush(Color(0, 0, 0, 0));
+        Pen glowPen(Color((int)(r*90), cs.border.GetR(), cs.border.GetG(), cs.border.GetB()),
+                (REAL)(cs.borderWidth + 5));
+        SolidBrush sideBrush(sideCol);
+        Pen sidePen(border, (REAL)cs.borderWidth);
+        Pen capPen(border, (REAL)cs.borderWidth);
+        Pen hiPen(hi, 1.4f);
+        Pen leftPen(hi, 1.0f);
+        Pen loPen(Color((BYTE)(lo.GetA()*r), lo.GetR(), lo.GetG(), lo.GetB()), 1.0f);
+        SolidBrush capText(textCol);
+
+        // The gradient only varies vertically, and every face has the same
+        // top and height, so one brush can serve all chunks.
+        REAL faceTop = band.Y + cs.insetY + (cs.bevel ? cs.bevelTop : 0);
+        REAL faceH = band.Height - 2*cs.insetY;
+        if(faceH < 4) {
+            faceH = 4;
         }
-        const Font* tf = tickerFontFor(keyLabels[i].text, keyLabels[i].length);
-        // In keycap mode every visible chunk gets a cap, so the 3D styles
-        // also apply to normal typed text (not just special keys).
-        BOOL isCap = keyIconStyle != 0;
-        if(isCap) {
-            TickerCapStyle cs = getTickerCapStyle();
+        if(cs.bevel) {
+            faceH = faceH - cs.bevelTop - cs.bevelBottom;
+            if(faceH < 4) {
+                faceH = 4;
+            }
+        }
+        LinearGradientBrush grad(RectF(band.X, faceTop, band.Width, faceH),
+                top, bottom, LinearGradientModeVertical);
+
+        for(DWORD i = 0; i < labelCount; i++) {
+            DWORD vis = (keyLabels[i].reveal < keyLabels[i].length)
+                    ? keyLabels[i].reveal : keyLabels[i].length;
+            int mouseKind = keyIconStyle ? tickerMouseKind(keyLabels[i].text, keyLabels[i].length) : 0;
+            if(vis == 0 && mouseKind == 0) {
+                continue;
+            }
+            const Font* tf = tfs[i];
             RectF cap(xs[i] + 1, band.Y + cs.insetY, ws[i] - 2, band.Height - 2*cs.insetY);
             if(cap.Height < 4) {
                 cap.Height = 4;
@@ -1209,12 +1342,9 @@ static void drawTicker() {
 
             if(cs.shadow) {
                 RectF sh(cap.X, cap.Y + 2, cap.Width, cap.Height);
-                SolidBrush shBrush(Color((int)(r*70), 0, 0, 0));
-                Pen shPen(Color((int)(r*70), 0, 0, 0), 1.0f);
                 drawLabelFrame(gCanvas, &shPen, &shBrush, sh, radius);
             }
             if(cs.glow) {
-                SolidBrush noBrush(Color(0, 0, 0, 0));
                 RectF gr(cap.X - 2, cap.Y - 2, cap.Width + 4, cap.Height + 4);
                 REAL gr2 = radius + 2;
                 if(gr2 > gr.Width/2) {
@@ -1223,14 +1353,8 @@ static void drawTicker() {
                 if(gr2 > gr.Height/2) {
                     gr2 = gr.Height/2;
                 }
-                Pen glowPen(Color((int)(r*90), cs.border.GetR(), cs.border.GetG(), cs.border.GetB()), (REAL)(cs.borderWidth + 5));
                 drawLabelFrame(gCanvas, &glowPen, &noBrush, gr, gr2);
             }
-
-            Color top((BYTE)(cs.top.GetA()*r), cs.top.GetR(), cs.top.GetG(), cs.top.GetB());
-            Color bottom((BYTE)(cs.bottom.GetA()*r), cs.bottom.GetR(), cs.bottom.GetG(), cs.bottom.GetB());
-            Color border((BYTE)(cs.border.GetA()*r), cs.border.GetR(), cs.border.GetG(), cs.border.GetB());
-            Color textCol((BYTE)(cs.text.GetA()*r), cs.text.GetR(), cs.text.GetG(), cs.text.GetB());
 
             RectF face = cap;
             if(cs.bevel) {
@@ -1245,9 +1369,6 @@ static void drawTicker() {
                     face.Height = 4;
                 }
                 // key skirt (the visible side of the keycap)
-                Color sideCol((BYTE)(cs.side.GetA()*r), cs.side.GetR(), cs.side.GetG(), cs.side.GetB());
-                SolidBrush sideBrush(sideCol);
-                Pen sidePen(border, (REAL)cs.borderWidth);
                 drawLabelFrame(gCanvas, &sidePen, &sideBrush, cap, radius);
             }
             REAL faceRadius = radius - (cs.bevel ? cs.bevelSide : 0);
@@ -1260,26 +1381,19 @@ static void drawTicker() {
             if(faceRadius > face.Height/2) {
                 faceRadius = face.Height/2;
             }
-            LinearGradientBrush grad(PointF(face.X, face.Y), PointF(face.X, face.Y + face.Height), top, bottom);
-            Pen capPen(border, (REAL)cs.borderWidth);
             drawLabelFrame(gCanvas, &capPen, &grad, face, faceRadius);
             if(cs.bevel) {
                 // bright top edge + faint left edge make the face look raised
-                Color hi((BYTE)(cs.highlight.GetA()*r), cs.highlight.GetR(), cs.highlight.GetG(), cs.highlight.GetB());
-                Pen hiPen(hi, 1.4f);
                 REAL hx0 = face.X + faceRadius * 0.7f;
                 REAL hx1 = face.X + face.Width - faceRadius * 0.7f;
                 if(hx1 > hx0) {
                     gCanvas->DrawLine(&hiPen, hx0, face.Y + 1.3f, hx1, face.Y + 1.3f);
                 }
                 if(face.Height > 2*faceRadius + 2) {
-                    Pen leftPen(hi, 1.0f);
                     gCanvas->DrawLine(&leftPen, face.X + 1.2f, face.Y + faceRadius,
                             face.X + 1.2f, face.Y + face.Height - faceRadius);
                 }
                 // dark contact edge under the raised face
-                Color lo = capDarkenColor(border, 0.35f);
-                Pen loPen(Color((BYTE)(lo.GetA()*r), lo.GetR(), lo.GetG(), lo.GetB()), 1.0f);
                 REAL lx0 = face.X + faceRadius * 0.7f;
                 REAL lx1 = face.X + face.Width - faceRadius * 0.7f;
                 if(lx1 > lx0) {
@@ -1291,24 +1405,28 @@ static void drawTicker() {
             if(mouseKind) {
                 drawMouseGlyph(gCanvas, face, mouseKind, r, textCol);
             } else {
-                RectF box;
-                gCanvas->MeasureString(keyLabels[i].text, (INT)vis, tf, PointF(0, 0), &box);
-                SolidBrush capText(textCol);
                 // Clip to the cap so a font/height mismatch can never leak
                 // glyphs outside the keycap.
                 gCanvas->SetClip(face);
                 gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
-                        PointF(face.X + (face.Width - box.Width)/2, face.Y + (face.Height - box.Height)/2),
+                        PointF(face.X + (face.Width - tws[i])/2,
+                               face.Y + (face.Height - ths[i])/2),
                         &capText);
                 gCanvas->ResetClip();
             }
-        } else {
-            gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
+        }
+    } else {
+        for(DWORD i = 0; i < labelCount; i++) {
+            DWORD vis = (keyLabels[i].reveal < keyLabels[i].length)
+                    ? keyLabels[i].reveal : keyLabels[i].length;
+            if(vis == 0) {
+                continue;
+            }
+            gCanvas->DrawString(keyLabels[i].text, (INT)vis, tfs[i],
                     PointF(xs[i] + labelSettings.borderSize, band.Y + labelSettings.borderSize),
                     &textBrushPlus);
         }
     }
-
 }
 void updateLabel(int i) {
     if(tickerMode) {
@@ -1396,8 +1514,17 @@ static void startFade() {
                 }
             }
         }
-        drawTicker();
-        updateLayeredWindow(hMainWnd);
+        // While the line is only being held (fully revealed and not fading)
+        // nothing on screen changes, so skip the redraw entirely. This makes
+        // idle time almost free even with the 3D keycaps.
+        REAL r = tickerOpacity();
+        static REAL lastR = -1.0f;
+        if(tickerForceRedraw || revealing || r != lastR) {
+            tickerForceRedraw = FALSE;
+            drawTicker();
+            updateLayeredWindow(hMainWnd);
+            lastR = r;
+        }
         return;
     }
 
@@ -1487,6 +1614,7 @@ static void tickerAddChunk(LPCWSTR text, size_t newLen) {
     wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
     kl.length = (DWORD)newLen;
     kl.reveal = 0;
+    kl.measuredLen = (DWORD)-1;
     kl.time = labelSettings.lingerTime+labelSettings.fadeDuration;
     kl.fade = TRUE;
     tickerAlloc += newLen + 1;
@@ -1502,6 +1630,7 @@ static void tickerShowText(LPCWSTR text, size_t newLen, int behavior) {
         wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
         kl.length = (DWORD)newLen;
         kl.reveal = 0;
+        kl.measuredLen = (DWORD)-1;
         tickerAlloc = kl.text + newLen + 1;
     } else if(behavior == 1 || labelCount == 0 || newStrokeCount <= 0
               || (keyIconStyle && tickerIsKeycap(keyLabels[labelCount-1].text, keyLabels[labelCount-1].length))) {
@@ -1673,7 +1802,13 @@ void prepareLabels() {
     ReleaseDC(hMainWnd, hdc);
 
     if(tickerMode) {
+        // Fonts changed, so every cached substring measurement is stale.
+        for(int i = 0; i < MAXLABELS; i++) {
+            keyLabels[i].measuredLen = (DWORD)-1;
+        }
         tickerLabelHeight = measureTickerLabelHeight();
+        sizeTickerCanvas();
+        tickerForceRedraw = TRUE;
         gCanvas->Clear(clearColor);
         drawTicker();
         stamp(hWndStamp, branding);
@@ -1721,6 +1856,8 @@ void GetWorkAreaByOrigin(const POINT &pt, MONITORINFO &mi) {
 void positionOrigin(int action, POINT &pt) {
     if (action == 0) {
         updateCanvasSize(pt);
+        sizeTickerCanvas();
+        tickerForceRedraw = TRUE;
 
         MONITORINFO mi;
         GetWorkAreaByOrigin(pt, mi);
@@ -1751,6 +1888,8 @@ void positionOrigin(int action, POINT &pt) {
         deskOrigin.x = pt.x;
         deskOrigin.y = pt.y;
         updateCanvasSize(pt);
+        sizeTickerCanvas();
+        tickerForceRedraw = TRUE;
         clearColor.SetValue(0x007f7f7f);
         gCanvas->Clear(clearColor);
     }
@@ -1887,7 +2026,7 @@ void loadSettings() {
     labelSettings.textOpacity = GetPrivateProfileInt(L"KeyCastOW", L"textOpacity", 255, iniFile);
     labelSettings.borderOpacity = GetPrivateProfileInt(L"KeyCastOW", L"borderOpacity", 0, iniFile);
     labelSettings.borderColor = GetPrivateProfileInt(L"KeyCastOW", L"borderColor", RGB(255, 255, 255), iniFile);
-    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 4, iniFile);
+    labelSettings.borderSize = GetPrivateProfileInt(L"KeyCastOW", L"borderSize", 0, iniFile);
     labelSettings.cornerSize = GetPrivateProfileInt(L"KeyCastOW", L"cornerSize", 0, iniFile);
     labelSpacing = GetPrivateProfileInt(L"KeyCastOW", L"labelSpacing", 2, iniFile);
     maximumLines = GetPrivateProfileInt(L"KeyCastOW", L"maximumLines", 10, iniFile);
@@ -1921,7 +2060,7 @@ void loadSettings() {
     if(tickerVertical < 0 || tickerVertical > 1) {
         tickerVertical = 0;
     }
-    tickerWidthPercent = GetPrivateProfileInt(L"KeyCastOW", L"tickerWidthPercent", 100, iniFile);
+    tickerWidthPercent = GetPrivateProfileInt(L"KeyCastOW", L"tickerWidthPercent", 50, iniFile);
     if(tickerWidthPercent < 5) {
         tickerWidthPercent = 5;
     }
@@ -1929,9 +2068,9 @@ void loadSettings() {
         tickerWidthPercent = 100;
     }
     int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 1, iniFile);
-    keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 8 : 0, iniFile);
+    keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 5 : 0, iniFile);
     if(keyCapStyle < 0 || keyCapStyle > 12) {
-        keyCapStyle = 8;
+        keyCapStyle = 5;
     }
     keyIconStyle = keyCapStyle ? 1 : 0;
     keyCap3D = GetPrivateProfileInt(L"KeyCastOW", L"keyCap3D", 1, iniFile) ? TRUE : FALSE;
@@ -1948,14 +2087,14 @@ void loadSettings() {
     branding[0] = L'\0'; // the on-screen hint text has been removed
     GetPrivateProfileString(L"KeyCastOW", L"comboChars", L"<->", comboChars, 4, iniFile);
     memset(&labelSettings.font, 0, sizeof(labelSettings.font));
-    labelSettings.font.lfCharSet = GB2312_CHARSET;
+    labelSettings.font.lfCharSet = ANSI_CHARSET;
     labelSettings.font.lfHeight = -29;
     labelSettings.font.lfPitchAndFamily = VARIABLE_PITCH | FF_SWISS;
     labelSettings.font.lfWeight = FW_NORMAL;
     labelSettings.font.lfOutPrecision = OUT_STROKE_PRECIS;
     labelSettings.font.lfClipPrecision = CLIP_STROKE_PRECIS;
     labelSettings.font.lfQuality = DRAFT_QUALITY;
-    wcscpy_s(labelSettings.font.lfFaceName, LF_FACESIZE, TEXT("微软雅黑"));
+    wcscpy_s(labelSettings.font.lfFaceName, LF_FACESIZE, TEXT("Arial"));
     GetPrivateProfileStruct(L"KeyCastOW", L"labelFont", &labelSettings.font, sizeof(labelSettings.font), iniFile);
 }
 // --- settings tabs -------------------------------------------------------
@@ -2289,6 +2428,15 @@ static void previewLabel() {
         previewTime -= PREVIEWTIMER_INTERVAL;
         r = 1.0*previewTime/previewLabelSettings.fadeDuration;
     }
+    // The preview used to be repainted on every 5 ms timer tick. Creating a
+    // bitmap/font and drawing the 3D cap 200 times per second was pure
+    // overhead; ~30 fps looks identical here.
+    static DWORD lastPreviewRender = 0;
+    DWORD previewNow = GetTickCount();
+    if(lastPreviewRender != 0 && previewNow - lastPreviewRender < 30) {
+        return;
+    }
+    lastPreviewRender = previewNow;
     HDC hdc = GetDC(hPreview);
     RectF rc(0, 0, (REAL)rtWidth, (REAL)rtHeight);
     HDC memDC = ::CreateCompatibleDC(hdc);
