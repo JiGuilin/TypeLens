@@ -65,15 +65,20 @@ BOOL onlyCommandKeys = FALSE;
 BOOL positioning = FALSE;
 BOOL draggableLabel = FALSE;
 
-// Bottom ticker layout: a single line anchored just above the taskbar.
-// Text is right aligned so it grows from the right edge towards the left,
-// a progress bar under it shows how full the line is, and new characters
-// are revealed one by one (typewriter effect).
+// Bottom ticker layout: a single line anchored above the taskbar. New text
+// appears on the configured side and is revealed one character at a time.
 #define TICKER_MARGIN        24
 #define TICKER_BOTTOM_MARGIN 12
+#define TICKER_TOP_MARGIN    12
 BOOL tickerMode = TRUE;
 REAL tickerLabelHeight = 0;
 static WCHAR *tickerAlloc = textBuffer;
+// 0 = appears from the right (right-to-left), 1 = from the left (left-to-right)
+int tickerDirection = 0;
+// 0 = bottom of the screen, 1 = top of the screen
+int tickerVertical = 0;
+// width of the ticker as a percentage of the available screen width
+int tickerWidthPercent = 100;
 
 // 0 = text, 1..7 = keycap presets (see getTickerCapStyle)
 int keyCapStyle = 0;
@@ -411,6 +416,11 @@ void log(const std::stringstream & line) {
 }
 #endif
 void stamp(HWND hwnd, LPCWSTR text) {
+    if(!text || text[0] == L'\0') {
+        ShowWindow(hwnd, SW_HIDE);
+        return;
+    }
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     RECT rt;
     GetWindowRect(hwnd,&rt);
     HDC hdc = GetDC(hwnd);
@@ -467,13 +477,30 @@ void updateLayeredWindow(HWND hwnd) {
     gCanvas->ReleaseHDC(hdcBuf);
 }
 static void tickerBandRect(RectF &band) {
-    band.X = (REAL)TICKER_MARGIN;
-    band.Width = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
+    int pct = tickerWidthPercent;
+    if(pct < 5) {
+        pct = 5;
+    }
+    if(pct > 100) {
+        pct = 100;
+    }
+    REAL avail = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
+    REAL w = avail * pct / 100.0f;
+    if(tickerDirection == 0) {
+        band.X = (REAL)(canvasSize.cx - TICKER_MARGIN) - w;
+    } else {
+        band.X = (REAL)TICKER_MARGIN;
+    }
+    band.Width = w;
     if(tickerLabelHeight > 0) {
-        band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN);
+        if(tickerVertical == 1) {
+            band.Y = (REAL)TICKER_TOP_MARGIN;
+        } else {
+            band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN);
+        }
         band.Height = tickerLabelHeight;
     } else {
-        band.Y = (REAL)(canvasSize.cy - 1);
+        band.Y = (tickerVertical == 1) ? 0.0f : (REAL)(canvasSize.cy - 1);
         band.Height = 1;
     }
 }
@@ -857,6 +884,9 @@ static REAL measureTickerLabelHeight() {
 }
 // Draws every ticker chunk as its own label, flowing from the right edge to
 // the left. Chunks are separated by `labelSpacing` pixels.
+static REAL tickerMaxWidth();
+static REAL tickerContentWidth();
+static void tickerResetLine();
 static void drawTicker() {
     tickerLabelHeight = measureTickerLabelHeight();
     tickerPruneDead();
@@ -865,6 +895,11 @@ static void drawTicker() {
     RectF band;
     tickerBandRect(band);
     if(labelCount == 0) {
+        return;
+    }
+    // The configured width may have shrunk below the current content.
+    if(tickerContentWidth() > tickerMaxWidth()) {
+        tickerResetLine();
         return;
     }
 
@@ -887,39 +922,74 @@ static void drawTicker() {
     SolidBrush textBrushPlus(Color(BR(textAlpha, labelSettings.textColor)));
 
     REAL gap = (REAL)labelSpacing;
-    REAL right = band.X + band.Width - labelSettings.borderSize;
-    REAL cursor = right;
+    REAL bandLeft = band.X + labelSettings.borderSize;
+    REAL bandRight = band.X + band.Width - labelSettings.borderSize;
     REAL xs[MAXLABELS];
     REAL ws[MAXLABELS];
 
-    for(DWORD k = labelCount; k > 0; k--) {
-        DWORD i = k - 1;
-        KeyLabel &kl = keyLabels[i];
-        DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
-        int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
-        DWORD measureLen = mouseKind ? kl.length : vis;
-        RectF box;
-        if(measureLen > 0) {
-            gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
+    if(tickerDirection == 0) {
+        // newest chunk sits at the right edge, older chunks push left
+        REAL cursor = bandRight;
+        for(DWORD k = labelCount; k > 0; k--) {
+            DWORD i = k - 1;
+            KeyLabel &kl = keyLabels[i];
+            DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
+            int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
+            DWORD measureLen = mouseKind ? kl.length : vis;
+            RectF box;
+            if(measureLen > 0) {
+                gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
+            }
+            REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
+            if(w < labelSettings.cornerSize + 1) {
+                w = (REAL)labelSettings.cornerSize + 1;
+            }
+            REAL x = cursor - w;
+            xs[i] = x;
+            ws[i] = w;
+            kl.rect = RectF(x, band.Y, w, band.Height);
+            cursor = x - gap;
         }
-        REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
-        if(w < labelSettings.cornerSize + 1) {
-            w = (REAL)labelSettings.cornerSize + 1;
+    } else {
+        // text starts at the left edge and grows to the right
+        REAL cursor = bandLeft;
+        for(DWORD i = 0; i < labelCount; i++) {
+            KeyLabel &kl = keyLabels[i];
+            DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
+            int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
+            DWORD measureLen = mouseKind ? kl.length : vis;
+            RectF box;
+            if(measureLen > 0) {
+                gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
+            }
+            REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
+            if(w < labelSettings.cornerSize + 1) {
+                w = (REAL)labelSettings.cornerSize + 1;
+            }
+            xs[i] = cursor;
+            ws[i] = w;
+            kl.rect = RectF(cursor, band.Y, w, band.Height);
+            cursor += w + gap;
         }
-        REAL x = cursor - w;
-        xs[i] = x;
-        ws[i] = w;
-        kl.rect = RectF(x, band.Y, w, band.Height);
-        cursor = x - gap;
     }
 
     // one continuous bar behind all chunks so the spacing between them is
     // filled with the bar background instead of showing the desktop
-    REAL barLeft = xs[0];
+    REAL barLeft, barRight;
+    if(tickerDirection == 0) {
+        barLeft = xs[0];
+        barRight = bandRight;
+    } else {
+        barLeft = bandLeft;
+        barRight = xs[labelCount-1] + ws[labelCount-1];
+    }
     if(barLeft < band.X) {
         barLeft = band.X;
     }
-    RectF barRect(barLeft, band.Y, right - barLeft, band.Height);
+    if(barRight > band.X + band.Width) {
+        barRight = band.X + band.Width;
+    }
+    RectF barRect(barLeft, band.Y, barRight - barLeft, band.Height);
     if(barRect.Width > 0) {
         drawLabelFrame(gCanvas, &penPlus, &brushPlus, barRect, (REAL)labelSettings.cornerSize);
     }
@@ -1138,7 +1208,9 @@ static REAL tickerTextWidth(LPCWSTR text, DWORD len) {
     return box.Width;
 }
 static REAL tickerMaxWidth() {
-    return (REAL)(canvasSize.cx - 2*TICKER_MARGIN - 2*labelSettings.borderSize);
+    RectF band;
+    tickerBandRect(band);
+    return band.Width - 2*labelSettings.borderSize;
 }
 static REAL tickerContentWidth() {
     REAL w = 0;
@@ -1530,6 +1602,9 @@ void saveSettings() {
     writeSettingInt(L"keyAutoRepeat", keyAutoRepeat);
     writeSettingInt(L"mergeMouseActions", mergeMouseActions);
     writeSettingInt(L"alignment", alignment);
+    writeSettingInt(L"tickerDirection", tickerDirection);
+    writeSettingInt(L"tickerVertical", tickerVertical);
+    writeSettingInt(L"tickerWidthPercent", tickerWidthPercent);
     writeSettingInt(L"keyIconStyle", keyIconStyle);
     writeSettingInt(L"keyCapStyle", keyCapStyle);
     writeSettingInt(L"soundEnabled", soundEnabled);
@@ -1589,7 +1664,22 @@ void loadSettings() {
     mouseCapturingMod = GetPrivateProfileInt(L"KeyCastOW", L"mouseCapturingMod", 0, iniFile);
     keyAutoRepeat = GetPrivateProfileInt(L"KeyCastOW", L"keyAutoRepeat", 1, iniFile);
     mergeMouseActions = GetPrivateProfileInt(L"KeyCastOW", L"mergeMouseActions", 1, iniFile);
-    alignment = GetPrivateProfileInt(L"KeyCastOW", L"alignment", 1, iniFile);
+    alignment = 1; // ticker is always right aligned; legacy setting removed
+    tickerDirection = GetPrivateProfileInt(L"KeyCastOW", L"tickerDirection", 0, iniFile);
+    if(tickerDirection < 0 || tickerDirection > 1) {
+        tickerDirection = 0;
+    }
+    tickerVertical = GetPrivateProfileInt(L"KeyCastOW", L"tickerVertical", 0, iniFile);
+    if(tickerVertical < 0 || tickerVertical > 1) {
+        tickerVertical = 0;
+    }
+    tickerWidthPercent = GetPrivateProfileInt(L"KeyCastOW", L"tickerWidthPercent", 100, iniFile);
+    if(tickerWidthPercent < 5) {
+        tickerWidthPercent = 5;
+    }
+    if(tickerWidthPercent > 100) {
+        tickerWidthPercent = 100;
+    }
     int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 0, iniFile);
     keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 1 : 0, iniFile);
     if(keyCapStyle < 0 || keyCapStyle > 7) {
@@ -1599,15 +1689,11 @@ void loadSettings() {
     soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
     GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"Bird", soundThemeName, 64, iniFile);
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
-    draggableLabel = GetPrivateProfileInt(L"KeyCastOW", L"draggableLabel", 0, iniFile);
-    if (draggableLabel) {
-        SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) & ~WS_EX_TRANSPARENT);
-    } else {
-        SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
-    }
+    draggableLabel = FALSE; // the ticker is click-through now
+    SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
     tcModifiers = GetPrivateProfileInt(L"KeyCastOW", L"tcModifiers", MOD_ALT, iniFile);
     tcKey = GetPrivateProfileInt(L"KeyCastOW", L"tcKey", 0x42, iniFile);
-    GetPrivateProfileString(L"KeyCastOW", L"branding", L"Hi there, press any key to try, double click to configure.", branding, BRANDINGMAX, iniFile);
+    branding[0] = L'\0'; // the on-screen hint text has been removed
     GetPrivateProfileString(L"KeyCastOW", L"comboChars", L"<->", comboChars, 4, iniFile);
     memset(&labelSettings.font, 0, sizeof(labelSettings.font));
     labelSettings.font.lfCharSet = DEFAULT_CHARSET;
@@ -1643,7 +1729,6 @@ void renderSettingsData(HWND hwndDlg) {
     SetDlgItemText(hwndDlg, IDC_LABELSPACING, tmp);
     swprintf(tmp, 256, L"%d", maximumLines);
     SetDlgItemText(hwndDlg, IDC_MAXIMUMLINES, tmp);
-    SetDlgItemText(hwndDlg, IDC_BRANDING, branding);
     SetDlgItemText(hwndDlg, IDC_COMBSCHEME, comboChars);
     CheckDlgButton(hwndDlg, IDC_VISIBLESHIFT, visibleShift ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_VISIBLEMODIFIER, visibleModifier ? BST_CHECKED : BST_UNCHECKED);
@@ -1652,15 +1737,25 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_KEYAUTOREPEAT, keyAutoRepeat ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MERGEMOUSEACTIONS, mergeMouseActions ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_ONLYCOMMANDKEYS, onlyCommandKeys ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwndDlg, IDC_DRAGGABLELABEL, draggableLabel ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwndDlg, IDC_MODCTRL, (tcModifiers & MOD_CONTROL) ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwndDlg, IDC_MODALT, (tcModifiers & MOD_ALT) ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwndDlg, IDC_MODSHIFT, (tcModifiers & MOD_SHIFT) ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwndDlg, IDC_MODWIN, (tcModifiers & MOD_WIN) ? BST_CHECKED : BST_UNCHECKED);
-    swprintf(tmp, 256, L"%c", MapVirtualKey(tcKey, MAPVK_VK_TO_CHAR));
-    SetDlgItemText(hwndDlg, IDC_TCKEY, tmp);
-    ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT), alignment);
+    {
+        WORD hkFlags = 0;
+        if(tcModifiers & MOD_CONTROL) {
+            hkFlags |= HOTKEYF_CONTROL;
+        }
+        if(tcModifiers & MOD_ALT) {
+            hkFlags |= HOTKEYF_ALT;
+        }
+        if(tcModifiers & MOD_SHIFT) {
+            hkFlags |= HOTKEYF_SHIFT;
+        }
+        SendDlgItemMessage(hwndDlg, IDC_TCKEY, HKM_SETHOTKEY,
+                MAKEWORD((BYTE)tcKey, hkFlags), 0);
+    }
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE), keyCapStyle);
+    ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR), tickerDirection);
+    ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
+    swprintf(tmp, 256, L"%d", tickerWidthPercent);
+    SetDlgItemText(hwndDlg, IDC_TICKERWIDTH, tmp);
     CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
     refreshSoundThemeCombo(hwndDlg);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
@@ -1766,11 +1861,8 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
                 CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
                 CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
-                HWND hCtrl = GetDlgItem(hwndDlg, IDC_ALIGNMENT);
-                ComboBox_ResetContent(hCtrl);
-                ComboBox_InsertString(hCtrl, 0, L"左");
-                ComboBox_InsertString(hCtrl, 1, L"右");
-                ComboBox_SetCurSel(hCtrl, alignment);
+                CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置开关捕获快捷键（例如 Alt + B）。");
+                CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"输入 5-100，表示输入条占屏幕可用宽度的百分比。");
                 HWND hStyle = GetDlgItem(hwndDlg, IDC_KEYICONSTYLE);
                 ComboBox_ResetContent(hStyle);
                 ComboBox_InsertString(hStyle, 0, L"文本");
@@ -1782,11 +1874,16 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 ComboBox_InsertString(hStyle, 6, L"霓虹键帽");
                 ComboBox_InsertString(hStyle, 7, L"自定义");
                 ComboBox_SetCurSel(hStyle, keyCapStyle);
-                if(tickerMode) {
-                    // position is fixed above the taskbar in ticker mode
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_POSITION), FALSE);
-                    EnableWindow(hCtrl, FALSE);
-                }
+                HWND hDir = GetDlgItem(hwndDlg, IDC_TICKERDIR);
+                ComboBox_ResetContent(hDir);
+                ComboBox_InsertString(hDir, 0, L"从右侧");
+                ComboBox_InsertString(hDir, 1, L"从左侧");
+                ComboBox_SetCurSel(hDir, tickerDirection);
+                HWND hPos = GetDlgItem(hwndDlg, IDC_TICKERPOS);
+                ComboBox_ResetContent(hPos);
+                ComboBox_InsertString(hPos, 0, L"下方");
+                ComboBox_InsertString(hPos, 1, L"上方");
+                ComboBox_SetCurSel(hPos, tickerVertical);
             }
             return TRUE;
         case WM_NOTIFY:
@@ -1850,16 +1947,6 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         saveSettings();
                     }
                     return TRUE;
-                case IDC_POSITION:
-                    {
-                        alignment = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT));
-                        clearColor.SetValue(0x7f7f7f7f);
-                        gCanvas->Clear(clearColor);
-                        showText(L"\u254b", 1);
-                        fadeLastLabel(FALSE);
-                        positioning = TRUE;
-                    }
-                    return TRUE;
                 case IDC_SOUNDENABLED:
                     {
                         BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDENABLED));
@@ -1889,7 +1976,6 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     } else if (maximumLines == 0) {
                         maximumLines = 1;
                     }
-                    GetDlgItemText(hwndDlg, IDC_BRANDING, branding, BRANDINGMAX);
                     GetDlgItemText(hwndDlg, IDC_COMBSCHEME, comboChars, 4);
                     visibleShift = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_VISIBLESHIFT));
                     visibleModifier = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_VISIBLEMODIFIER));
@@ -1898,39 +1984,57 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     keyAutoRepeat = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYAUTOREPEAT));
                     mergeMouseActions = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MERGEMOUSEACTIONS));
                     onlyCommandKeys = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_ONLYCOMMANDKEYS));
-                    draggableLabel = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_DRAGGABLELABEL));
-                    tcModifiers = 0;
-                    if(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MODCTRL)) {
-                        tcModifiers |= MOD_CONTROL;
+                    {
+                        WORD hk = (WORD)SendDlgItemMessage(hwndDlg, IDC_TCKEY, HKM_GETHOTKEY, 0, 0);
+                        BYTE hkFlags = HIBYTE(hk);
+                        BYTE hkVk = LOBYTE(hk);
+                        UINT mods = 0;
+                        if(hkFlags & HOTKEYF_CONTROL) {
+                            mods |= MOD_CONTROL;
+                        }
+                        if(hkFlags & HOTKEYF_ALT) {
+                            mods |= MOD_ALT;
+                        }
+                        if(hkFlags & HOTKEYF_SHIFT) {
+                            mods |= MOD_SHIFT;
+                        }
+                        UnregisterHotKey(NULL, 1);
+                        if(mods != 0 && hkVk != 0) {
+                            tcModifiers = mods;
+                            tcKey = hkVk;
+                            if(!RegisterHotKey(NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
+                                MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
+                            }
+                        } else {
+                            tcModifiers = 0;
+                        }
                     }
-                    if(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MODALT)) {
-                        tcModifiers |= MOD_ALT;
-                    }
-                    if(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MODSHIFT)) {
-                        tcModifiers |= MOD_SHIFT;
-                    }
-                    if(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MODWIN)) {
-                        tcModifiers |= MOD_WIN;
-                    }
-                    GetDlgItemText(hwndDlg, IDC_TCKEY, tmp, 256);
-                    alignment = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT));
                     keyCapStyle = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE));
                     if(keyCapStyle < 0 || keyCapStyle > 7) {
                         keyCapStyle = 0;
                     }
                     keyIconStyle = keyCapStyle ? 1 : 0;
+                    tickerDirection = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR));
+                    if(tickerDirection < 0 || tickerDirection > 1) {
+                        tickerDirection = 0;
+                    }
+                    tickerVertical = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS));
+                    if(tickerVertical < 0 || tickerVertical > 1) {
+                        tickerVertical = 0;
+                    }
+                    GetDlgItemText(hwndDlg, IDC_TICKERWIDTH, tmp, 256);
+                    tickerWidthPercent = _wtoi(tmp);
+                    if(tickerWidthPercent < 5) {
+                        tickerWidthPercent = 5;
+                    }
+                    if(tickerWidthPercent > 100) {
+                        tickerWidthPercent = 100;
+                    }
                     soundEnabled = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDENABLED));
                     {
                         int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
                         if(sel >= 0 && sel < soundThemeListCount) {
                             wcscpy_s(soundThemeName, soundThemeList[sel]);
-                        }
-                    }
-                    if(tcModifiers != 0 && tmp[0] != '\0') {
-                        tcKey = VkKeyScanEx(tmp[0], GetKeyboardLayout(0));
-                        UnregisterHotKey(NULL, 1);
-                        if (!RegisterHotKey( NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-                            MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
                         }
                     }
                     prepareLabels();
@@ -2007,7 +2111,7 @@ static void positionSettingsDialog() {
     int w = rt.right - rt.left;
     int h = rt.bottom - rt.top;
     int bottom = desktopRect.bottom;
-    if(tickerMode) {
+    if(tickerMode && tickerVertical == 0) {
         bottom -= (int)(tickerLabelHeight + TICKER_BOTTOM_MARGIN + 8);
     }
     int x = desktopRect.right - w;
@@ -2289,7 +2393,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     MyRegisterClassEx(hThisInst, L"STAMP", DraggableWndProc);
     hWndStamp = CreateWindowEx(
             WS_EX_LAYERED | WS_EX_NOACTIVATE,
-            L"STAMP", L"STAMP", WS_VISIBLE|WS_POPUP,
+            L"STAMP", L"STAMP", WS_POPUP,
             0, 0, 1, 1,
             NULL, NULL, hThisInst, NULL);
 
