@@ -113,6 +113,10 @@ Font * legendFontPlus = NULL;
 #define MENU_CONFIG    32
 #define MENU_EXIT      33
 #define MENU_RESTORE   34
+// Timer callbacks run on a timer-queue thread, so they only post these
+// messages; all painting/state work then happens on the UI thread.
+#define WM_APP_TICKER_TICK  (WM_APP + 1)
+#define WM_APP_PREVIEW_TICK (WM_APP + 2)
 
 void showText(LPCWSTR text, int behavior);
 
@@ -585,9 +589,31 @@ static TickerCapStyle getTickerCapStyle() {
     }
     return s;
 }
+// Height needed to contain the tallest font used by the ticker. Recomputed
+// from the live font objects so the band can never be shorter than the text it
+// draws (which used to produce small keycaps with overflowing legends when a
+// stale height survived a settings change).
+static REAL measureTickerLabelHeight() {
+    RectF box, tmp;
+    gCanvas->MeasureString(L"Ay", 2, fontPlus, PointF(0, 0), &box);
+    if(keyIconStyle && iconFontPlus) {
+        gCanvas->MeasureString(L"⌫", 1, iconFontPlus, PointF(0, 0), &tmp);
+        if(tmp.Height > box.Height) {
+            box.Height = tmp.Height;
+        }
+    }
+    if(keyIconStyle && legendFontPlus) {
+        gCanvas->MeasureString(L"Ctrl", 4, legendFontPlus, PointF(0, 0), &tmp);
+        if(tmp.Height > box.Height) {
+            box.Height = tmp.Height;
+        }
+    }
+    return box.Height + 2*labelSettings.borderSize;
+}
 // Draws every ticker chunk as its own label, flowing from the right edge to
 // the left. Chunks are separated by `labelSpacing` pixels.
 static void drawTicker() {
+    tickerLabelHeight = measureTickerLabelHeight();
     tickerPruneDead();
     eraseLabel(0);
 
@@ -709,9 +735,13 @@ static void drawTicker() {
                 RectF box;
                 gCanvas->MeasureString(keyLabels[i].text, (INT)vis, tf, PointF(0, 0), &box);
                 SolidBrush capText(textCol);
+                // Clip to the cap so a font/height mismatch can never leak
+                // glyphs outside the keycap.
+                gCanvas->SetClip(cap);
                 gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
                         PointF(cap.X + (cap.Width - box.Width)/2, cap.Y + (cap.Height - box.Height)/2),
                         &capText);
+                gCanvas->ResetClip();
             }
         } else {
             gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
@@ -1082,21 +1112,7 @@ void prepareLabels() {
     ReleaseDC(hMainWnd, hdc);
 
     if(tickerMode) {
-        RectF box, iconBox;
-        gCanvas->MeasureString(L"Ay", 2, fontPlus, PointF(0, 0), &box);
-        if(keyIconStyle && iconFontPlus) {
-            gCanvas->MeasureString(L"⌫", 1, iconFontPlus, PointF(0, 0), &iconBox);
-            if(iconBox.Height > box.Height) {
-                box.Height = iconBox.Height;
-            }
-        }
-        if(keyIconStyle && legendFontPlus) {
-            gCanvas->MeasureString(L"Ctrl", 4, legendFontPlus, PointF(0, 0), &iconBox);
-            if(iconBox.Height > box.Height) {
-                box.Height = iconBox.Height;
-            }
-        }
-        tickerLabelHeight = box.Height + 2*labelSettings.borderSize;
+        tickerLabelHeight = measureTickerLabelHeight();
         gCanvas->Clear(clearColor);
         drawTicker();
         stamp(hWndStamp, branding);
@@ -1690,12 +1706,32 @@ LRESULT CALLBACK DraggableWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM
     return 0;
 }
 
+// The CTimer callbacks fire on a timer-queue thread. Marshal them onto the UI
+// thread so they never race with key handling or prepareLabels() (which frees
+// and rebuilds the fonts and the ticker height).
+static void postTickerTick() {
+    if(hMainWnd) {
+        PostMessage(hMainWnd, WM_APP_TICKER_TICK, 0, 0);
+    }
+}
+static void postPreviewTick() {
+    if(hMainWnd) {
+        PostMessage(hMainWnd, WM_APP_PREVIEW_TICK, 0, 0);
+    }
+}
+
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
     static HMENU hPopMenu;
     static NOTIFYICONDATA nid;
 
     switch(message) {
+        case WM_APP_TICKER_TICK:
+            startFade();
+            break;
+        case WM_APP_PREVIEW_TICK:
+            previewLabel();
+            break;
         // trayicon
         case WM_CREATE:
             {
@@ -1968,9 +2004,9 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     HWND hlink = GetDlgItem(hDlgSettings, IDC_SYSLINK1);
     SendMessage(hlink, WM_SETFONT, (WPARAM)hlabelFont, TRUE);
 
-    showTimer.OnTimedEvent = startFade;
+    showTimer.OnTimedEvent = postTickerTick;
     showTimer.Start(SHOWTIMER_INTERVAL);
-    previewTimer.OnTimedEvent = previewLabel;
+    previewTimer.OnTimedEvent = postPreviewTick;
 
     kbdhook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, hThisInst, NULL);
     moshook = SetWindowsHookEx(WH_MOUSE_LL, LLMouseProc, hThisInst, 0);
