@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 rem ============================================================
-rem  KeyCastOW build script
+rem  TypeLens build script
 rem  Usage: build.bat [Release|Debug]   (default: Release)
 rem  Requires Visual Studio 2015+ or Visual Studio Build Tools.
 rem ============================================================
@@ -54,7 +54,7 @@ echo Platform     : Win32
 echo Toolset      : %TOOLSET%
 echo.
 
-"%MSBUILD%" keycastow.vcxproj /nologo /m /p:Configuration=%CONFIG% /p:Platform=Win32 /p:PlatformToolset=%TOOLSET%
+"%MSBUILD%" typelens.vcxproj /nologo /m /p:Configuration=%CONFIG% /p:Platform=Win32 /p:PlatformToolset=%TOOLSET%
 if errorlevel 1 (
     echo.
     echo [ERROR] Build failed.
@@ -67,6 +67,6 @@ if exist "%~dp0sound" (
 )
 
 echo.
-echo [OK] Build succeeded: "%~dp0%CONFIG%\keycastow.exe"
+echo [OK] Build succeeded: "%~dp0%CONFIG%\typelens.exe"
 endlocal
 exit /b 0

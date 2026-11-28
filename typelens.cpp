@@ -2,8 +2,8 @@
 //
 
 // msbuild /p:platform=win32 /p:Configuration=Release
-// msbuild keycastow.vcxproj /t:Clean
-// rc keycastow.rc && cl -DUNICODE -D_UNICODE keycast.cpp keylog.cpp keycastow.res user32.lib shell32.lib gdi32.lib Comdlg32.lib comctl32.lib
+// msbuild typelens.vcxproj /t:Clean
+// rc typelens.rc && cl -DUNICODE -D_UNICODE typelens.cpp keylog.cpp typelens.res user32.lib shell32.lib gdi32.lib Comdlg32.lib comctl32.lib
 
 #include <windows.h>
 #include <windowsx.h>
@@ -151,10 +151,10 @@ RECT desktopRect;
 SIZE canvasSize;
 POINT canvasOrigin;
 
-#include "keycast.h"
+#include "typelens.h"
 #include "keylog.h"
 
-WCHAR *szWinName = L"KeyCastOW";
+WCHAR *szWinName = L"TypeLens";
 HWND hMainWnd;
 HWND hDlgSettings;
 HWND hDlgStats;
@@ -653,7 +653,7 @@ static BOOL queryAutoStart() {
     WCHAR buf[MAX_PATH + 4];
     DWORD cb = sizeof(buf);
     DWORD type = 0;
-    BOOL enabled = (RegQueryValueExW(key, L"KeyCastOW", NULL, &type,
+    BOOL enabled = (RegQueryValueExW(key, L"TypeLens", NULL, &type,
             (LPBYTE)buf, &cb) == ERROR_SUCCESS && type == REG_SZ && cb > sizeof(WCHAR));
     RegCloseKey(key);
     return enabled;
@@ -671,12 +671,12 @@ static BOOL setAutoStart(BOOL enable) {
         if(GetModuleFileNameW(NULL, exe, MAX_PATH) > 0) {
             WCHAR cmd[MAX_PATH + 4];
             swprintf_s(cmd, MAX_PATH + 4, L"\"%s\"", exe);
-            ok = (RegSetValueExW(key, L"KeyCastOW", 0, REG_SZ,
+            ok = (RegSetValueExW(key, L"TypeLens", 0, REG_SZ,
                     (const BYTE *)cmd,
                     (DWORD)((wcslen(cmd) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS);
         }
     } else {
-        LSTATUS st = RegDeleteValueW(key, L"KeyCastOW");
+        LSTATUS st = RegDeleteValueW(key, L"TypeLens");
         ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
     }
     RegCloseKey(key);
@@ -2235,7 +2235,7 @@ void prepareLabels() {
 
     RectF box;
     PointF origin(0, 0);
-    gCanvas->MeasureString(L"\u263b - KeyCastOW OFF", 16, fontPlus, origin, &box);
+    gCanvas->MeasureString(L"\u263b - TypeLens OFF", 16, fontPlus, origin, &box);
     REAL unitH = box.Height+2*labelSettings.borderSize+labelSpacing;
     labelCount = (desktopRect.bottom - desktopRect.top) / (int)unitH;
     REAL paddingH = (desktopRect.bottom - desktopRect.top) - unitH*labelCount;
@@ -3165,7 +3165,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         if(!setAutoStart(en)) {
                             CheckDlgButton(hwndDlg, IDC_AUTOSTART,
                                     en ? BST_UNCHECKED : BST_CHECKED);
-                            MessageBox(hwndDlg, L"无法修改开机启动项。", L"KeyCastOW",
+                            MessageBox(hwndDlg, L"无法修改开机启动项。", L"TypeLens",
                                     MB_OK | MB_ICONWARNING);
                         } else {
                             syncTrayMenuChecks();
@@ -3180,7 +3180,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     return TRUE;
                 case IDC_STATSCLEAR:
                     if(MessageBox(hwndDlg, L"确定清空所有统计数据吗？此操作不可恢复。",
-                            L"KeyCastOW 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                            L"TypeLens 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         statsClear();
                         refreshStatsWindow();
                     }
@@ -4170,7 +4170,7 @@ static void showStatsDialog() {
 }
 
 static void exportStatsCsv(HWND hwndDlg) {
-    WCHAR file[MAX_PATH] = L"keycastow_stats.csv";
+    WCHAR file[MAX_PATH] = L"typelens_stats.csv";
     OPENFILENAMEW ofn;
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
@@ -4182,10 +4182,10 @@ static void exportStatsCsv(HWND hwndDlg) {
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if(GetSaveFileNameW(&ofn)) {
         if(statsExportCsv(file)) {
-            MessageBox(hwndDlg, L"已导出 CSV 文件（含快捷键统计）。", L"KeyCastOW 统计",
+            MessageBox(hwndDlg, L"已导出 CSV 文件（含快捷键统计）。", L"TypeLens 统计",
                     MB_OK | MB_ICONINFORMATION);
         } else {
-            MessageBox(hwndDlg, L"导出失败，请检查目标目录是否可写。", L"KeyCastOW 统计",
+            MessageBox(hwndDlg, L"导出失败，请检查目标目录是否可写。", L"TypeLens 统计",
                     MB_OK | MB_ICONWARNING);
         }
     }
@@ -4261,7 +4261,7 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                         cfg.cbSize = sizeof(cfg);
                         cfg.hwndParent = hwndDlg;
                         cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                        cfg.pszWindowTitle = L"KeyCastOW 统计";
+                        cfg.pszWindowTitle = L"TypeLens 统计";
                         cfg.pszMainIcon = TD_WARNING_ICON;
                         cfg.pszMainInstruction = L"要清空哪些统计数据？";
                         cfg.pszContent = content;
@@ -4344,7 +4344,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 nid.uFlags              = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                 nid.uCallbackMessage    = WM_TRAYMSG;
                 nid.hIcon = LoadIcon( hInstance, MAKEINTRESOURCE(IDI_ICON1));
-                lstrcpy( nid.szTip, L"KeyCastOW 按键显示" );
+                lstrcpy( nid.szTip, L"TypeLens 按键显示" );
                 Shell_NotifyIcon( NIM_ADD, &nid );
 
                 hPopMenu = CreatePopupMenu();
@@ -4430,7 +4430,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         break;
                     case MENU_AUTOSTART:
                         if(!setAutoStart(!autoStartEnabled)) {
-                            MessageBox(hWnd, L"无法修改开机启动项。", L"KeyCastOW",
+                            MessageBox(hWnd, L"无法修改开机启动项。", L"TypeLens",
                                     MB_OK | MB_ICONWARNING);
                         } else {
                             syncTrayMenuChecks();
@@ -4582,6 +4582,7 @@ LONG __stdcall MyUnhandledExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo)
     CreateMiniDump(pExceptionInfo);
     return EXCEPTION_EXECUTE_HANDLER;
 }
+
 int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
         LPSTR lpszArgs, int nWinMode)
 {
@@ -4589,9 +4590,9 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     hInstance = hThisInst;
 
-    HANDLE hSingleInstance = CreateMutexW(NULL, FALSE, L"Local\\KeyCastOW_SingleInstance");
+    HANDLE hSingleInstance = CreateMutexW(NULL, FALSE, L"Local\\TypeLens_SingleInstance");
     if(hSingleInstance && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(L"KeyCastOW", L"KeyCastOW");
+        HWND existing = FindWindowW(szWinName, szWinName);
         if(existing) {
             PostMessageW(existing, WM_APP_SHOW_SETTINGS, 0, 0);
         }

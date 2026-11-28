@@ -1,4 +1,4 @@
-#define _CRT_SECURE_NO_WARNINGS
+﻿#define _CRT_SECURE_NO_WARNINGS
 #include "stats.h"
 
 #include <stdio.h>
@@ -434,9 +434,9 @@ BOOL statsInit(LPCWSTR iniPath) {
         WCHAR appData[MAX_PATH];
         if(GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
             WCHAR dir[MAX_PATH];
-            swprintf_s(dir, L"%s\\KeyCastOW", appData);
+            swprintf_s(dir, L"%s\\TypeLens", appData);
             CreateDirectoryW(dir, NULL);
-            swprintf_s(gStatsFile, L"%s\\keycastow.stats", dir);
+            swprintf_s(gStatsFile, L"%s\\typelens.stats", dir);
             if(!canWrite(gStatsFile)) {
                 gStatsFile[0] = L'\0';
             }
