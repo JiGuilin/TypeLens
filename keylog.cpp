@@ -164,6 +164,44 @@ LPCWSTR mouseDblClicks[] = {
 
 size_t nMouseActions = sizeof(mouseActions) / sizeof(LPCWSTR);
 
+extern int keyIconStyle;
+
+static LPCWSTR mouseActionIcons[] = {
+    L"✥",      // move
+    L"☜↓",     // left down
+    L"☜↑",     // left up
+    L"☜☜",     // left double click
+    L"☞↓",     // right down
+    L"☞↑",     // right up
+    L"☞☞",     // right double click
+    L"☝↓",     // middle down
+    L"☝↑",     // middle up
+    L"☝☝",     // middle double click
+    L"⤒",      // wheel up
+    L"◁↓",     // side button down
+    L"◁↑",     // side button up
+    L"◁◁",     // side button double click
+    L"↔"       // horizontal wheel
+};
+static LPCWSTR mouseClickIcons[] = { L"☜", L"☞", L"☝" };
+static LPCWSTR mouseDblClickIcons[] = { L"☜☜", L"☞☞", L"☝☝" };
+
+static LPCWSTR getMouseActionLabel(UINT idx) {
+    if(keyIconStyle && idx < nMouseActions) {
+        return mouseActionIcons[idx];
+    }
+    return mouseActions[idx];
+}
+static LPCWSTR getMouseClickLabel(UINT idx, BOOL dbl) {
+    if(idx > 2) {
+        idx = 0;
+    }
+    if(keyIconStyle) {
+        return dbl ? mouseDblClickIcons[idx] : mouseClickIcons[idx];
+    }
+    return dbl ? mouseDblClicks[idx] : mouseClicks[idx];
+}
+
 extern BOOL visibleShift;
 extern BOOL visibleModifier;
 extern BOOL mouseCapturing;
@@ -208,7 +246,7 @@ LPCWSTR GetSymbolFromVK(UINT vk, UINT sc, BOOL mod, HKL hklLayout) {
     if(rr > 0) {
         if(!visibleShift && mod && GetKeyState(VK_SHIFT) < 0) {
             // prefix "Shift - " only when Ctrl or Alt is hold (mod as TRUE)
-            swprintf(symbol, 32, L"Shift %c %s", comboChars[1], cc);
+            swprintf(symbol, 32, L"⇧ Shift %c %s", comboChars[1], cc);
         } else {
             swprintf(symbol, 32, L"%s", cc);
             symbol[rr] = L'\0';
@@ -217,10 +255,50 @@ LPCWSTR GetSymbolFromVK(UINT vk, UINT sc, BOOL mod, HKL hklLayout) {
     }
     return NULL;
 }
-LPCWSTR getSpecialKey(UINT vk) {
+static LPCWSTR getSpecialKeyLegend(UINT vk) {
+    switch(vk) {
+        case 0x08: return L"← Backspace";
+        case 0x09: return L"⇥ Tab";
+        case 0x0C: return L"Clear";
+        case 0x0D: return L"↵ Enter";
+        case 0x10:
+        case 0xA0:
+        case 0xA1: return L"⇧ Shift";
+        case 0x11:
+        case 0xA2:
+        case 0xA3: return L"Ctrl";
+        case 0x12:
+        case 0xA4:
+        case 0xA5: return L"Alt";
+        case 0x13: return L"Pause";
+        case 0x14: return L"Caps Lock";
+        case 0x20: return L"␣";
+        case 0x21: return L"PgUp";
+        case 0x22: return L"PgDn";
+        case 0x23: return L"End";
+        case 0x24: return L"Home";
+        case 0x2A: return L"PrtSc";
+        case 0x2C: return L"PrtSc";
+        case 0x2D: return L"Ins";
+        case 0x2E: return L"→ Del";
+        case 0x5B:
+        case 0x5C: return L"Win";
+        case 0x5D: return L"Menu";
+        case 0x5F: return L"Sleep";
+        case 0x90: return L"Num Lock";
+        case 0x91: return L"Scroll Lock";
+        default: return NULL;
+    }
+}LPCWSTR getSpecialKey(UINT vk) {
     static WCHAR unknown[32];
     for (size_t i=0; i < nSpecialKeys; ++i) {
         if(specialKeys[i].val == vk) {
+            if(keyIconStyle) {
+                LPCWSTR icon = getSpecialKeyLegend(vk);
+                if(icon) {
+                    return icon;
+                }
+            }
             return specialKeys[i].label;
         }
     }
@@ -241,17 +319,17 @@ LPCWSTR getModSpecialKey(UINT vk, BOOL mod = FALSE) {
             // show nothing if press SHIFT only
             return NULL;
         } else {
-            wcscpy_s(modsk, 64, L"Shift");
+            wcscpy_s(modsk, 64, L"⇧ Shift");
         }
     } else {
         WCHAR tmp[64];
         LPCWSTR sk = getSpecialKey(vk);
         if(!visibleShift && GetKeyState(VK_SHIFT) < 0) {
             // prefix "Shift - "
-            swprintf(tmp, 64, L"Shift %c %s", comboChars[1], sk);
+            swprintf(tmp, 64, L"⇧ Shift %c %s", comboChars[1], sk);
             sk= tmp;
         }
-        if(!mod && wcslen(sk) > 1) {
+        if(!mod && !keyIconStyle && wcslen(sk) > 1) {
             // if the special key is not used with modifierkey, and has not been replaced with visible symbol
             // then surround it with <>
             swprintf(modsk, 64, L"%s", sk);
@@ -338,7 +416,9 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
             }
             if(!modifierUsed && visibleModifier) {
                 swprintf(c, 64, L"%s", modifierkey);
-                addBracket(c);
+                if(!keyIconStyle) {
+                    addBracket(c);
+                }
                 if(lastvk == k.vkCode) {
                     showText(c, 2);
                 } else {
@@ -363,7 +443,9 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
                 if(mod) {
                     fin = 1;
                     swprintf(tmp, 64, L"%s %c %s", modifierkey, comboChars[1], theKey);
-                    addBracket(tmp);
+                    if(!keyIconStyle) {
+                        addBracket(tmp);
+                    }
                     theKey = tmp;
                 }
                 if(fin || !onlyCommandKeys) {
@@ -395,13 +477,17 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
 
         if (!(ms->flags & LLMHF_INJECTED)) {
             if(idx == 10) {
-                swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"%s上" : L"%s下", mouseActions[idx]);
+                if(keyIconStyle) {
+                    swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"⤒" : L"⤓");
+                } else {
+                    swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"%s上" : L"%s下", mouseActions[idx]);
+                }
             } else if(mergeMouseActions) {
                 switch (idx) {
                     case 1:
                     case 4:
                     case 7:
-                        swprintf(c, 64, mouseActions[idx]);
+                        swprintf(c, 64, getMouseActionLabel(idx));
                         mouseButtonDown = GetTickCount();
                         if(lastClick > 0 && (GetTickCount() - lastClick) <= GetDoubleClickTime()) {
                             behavior = 3;
@@ -416,7 +502,7 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
                     case 5:
                     case 8:
                         if(GetTickCount() - mouseButtonDown > 200) {
-                            swprintf(c, 64, mouseActions[idx]);
+                            swprintf(c, 64, getMouseActionLabel(idx));
                             lastClick = 0;
                         } else {
                             behavior = 2;
@@ -424,25 +510,25 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
                             deferredLabel[0] = '\0';
                             if(lastClick > 0) {
                                 if((GetTickCount() - lastClick) <= GetDoubleClickTime()) {
-                                    swprintf(c, 64, mouseDblClicks[(idx-2)/3]);
+                                    swprintf(c, 64, getMouseClickLabel((idx-2)/3, TRUE));
                                 } else {
-                                    swprintf(c, 64, mouseClicks[(idx-2)/3]);
+                                    swprintf(c, 64, getMouseClickLabel((idx-2)/3, FALSE));
                                 }
                                 lastClick = 0;
                             } else {
                                 lastClick = GetTickCount();
-                                swprintf(c, 64, mouseClicks[(idx-2)/3]);
+                                swprintf(c, 64, getMouseClickLabel((idx-2)/3, FALSE));
                             }
                         }
                         mouseButtonDown = 0;
                         break;
                     default:
-                        swprintf(c, 64, mouseActions[idx]);
+                        swprintf(c, 64, getMouseActionLabel(idx));
                         mouseButtonDown = 0;
                         break;
                 }
             } else {
-                swprintf(c, 64, mouseActions[idx]);
+                swprintf(c, 64, getMouseActionLabel(idx));
                 if (idx == 1 || idx == 4 || idx == 7) {
                     holdButton = TRUE;
                 }
@@ -451,15 +537,21 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
             if(modifierkey[0] != '\0') {
                 modifierUsed = TRUE;
                 swprintf(tmp, 64, L"%s %c %s", modifierkey, comboChars[1], c);
-                addBracket(tmp);
+                if(!keyIconStyle) {
+                    addBracket(tmp);
+                }
                 showText(tmp, behavior);
             } else if(GetKeyState(VK_SHIFT) < 0) {
-                swprintf(tmp, 64, L"Shift %c %s", comboChars[1], c);
-                addBracket(tmp);
+                swprintf(tmp, 64, L"⇧ Shift %c %s", comboChars[1], c);
+                if(!keyIconStyle) {
+                    addBracket(tmp);
+                }
                 showText(tmp, behavior);
             } else if(!mouseCapturingMod) {
                 swprintf(tmp, 64, L"%s", c);
-                addBracket(tmp);
+                if(!keyIconStyle) {
+                    addBracket(tmp);
+                }
                 showText(tmp, behavior);
             }
 

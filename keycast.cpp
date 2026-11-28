@@ -69,11 +69,14 @@ BOOL draggableLabel = FALSE;
 // are revealed one by one (typewriter effect).
 #define TICKER_MARGIN        24
 #define TICKER_BOTTOM_MARGIN 12
-#define TICKER_BAR_HEIGHT    4
-#define TICKER_BAR_GAP       6
 BOOL tickerMode = TRUE;
 REAL tickerLabelHeight = 0;
 static WCHAR *tickerAlloc = textBuffer;
+
+// 0 = text, 1..7 = keycap presets (see getTickerCapStyle)
+int keyCapStyle = 0;
+// derived: non-zero means special keys / mouse actions are shown as icons
+int keyIconStyle = 0;
 
 UINT tcModifiers = MOD_ALT;
 UINT tcKey = 0x42;      // 0x42 is 'b'
@@ -102,6 +105,8 @@ HWND hWndStamp;
 HINSTANCE hInstance;
 Graphics * gCanvas = NULL;
 Font * fontPlus = NULL;
+Font * iconFontPlus = NULL;
+Font * legendFontPlus = NULL;
 
 #define IDI_TRAY       100
 #define WM_TRAYMSG     101
@@ -216,7 +221,7 @@ static void tickerBandRect(RectF &band) {
     band.X = (REAL)TICKER_MARGIN;
     band.Width = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
     if(tickerLabelHeight > 0) {
-        band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN - TICKER_BAR_HEIGHT - TICKER_BAR_GAP);
+        band.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN);
         band.Height = tickerLabelHeight;
     } else {
         band.Y = (REAL)(canvasSize.cy - 1);
@@ -245,12 +250,10 @@ static void tickerPruneDead() {
 }
 void eraseLabel(int i) {
     if(tickerMode) {
-        RectF band;
-        tickerBandRect(band);
-        REAL pad = (REAL)labelSettings.borderSize + 1;
-        RectF rc(band.X - pad, band.Y - pad,
-                band.Width + 2*pad,
-                band.Height + TICKER_BAR_GAP + TICKER_BAR_HEIGHT + 2*pad);
+        // Clear the whole canvas: keycap shadows/glow can extend past the
+        // ticker band, and Graphics::Clear honours the clip region, so a
+        // band-sized clear leaves ghost trails behind.
+        RectF rc(0, 0, (REAL)canvasSize.cx, (REAL)canvasSize.cy);
         gCanvas->SetClip(rc);
         gCanvas->Clear(clearColor);
         gCanvas->ResetClip();
@@ -280,6 +283,308 @@ void drawLabelFrame(Graphics* g, const Pen* pen, const Brush* brush, RectF &rc, 
     }
 }
 #define BR(alpha, bgr) (alpha<<24|bgr>>16|(bgr&0x0000ff00)|(bgr&0x000000ff)<<16)
+static BOOL tickerNeedsIconFont(LPCWSTR text, DWORD len) {
+    for(DWORD i = 0; i < len; i++) {
+        WCHAR c = text[i];
+        if(c == 0x00B7 || c == 0x00D7) { // space / clear glyphs
+            return TRUE;
+        }
+        if((c >= 0x2190 && c <= 0x21FF) ||
+           (c >= 0x2200 && c <= 0x22FF) ||
+           (c >= 0x2300 && c <= 0x24FF) ||
+           (c >= 0x25A0 && c <= 0x27BF) ||
+           (c >= 0x2900 && c <= 0x297F) ||
+           (c >= 0x2B00 && c <= 0x2BFF)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+static BOOL tickerIsLegendText(LPCWSTR text) {
+    static const LPCWSTR legends[] = {
+        L"Backspace", L"Tab", L"Esc", L"Clear", L"Enter", L"Shift", L"Ctrl", L"Alt",
+        L"Pause", L"Caps Lock", L"PgUp", L"PgDn", L"End", L"Home",
+        L"PrtSc", L"Ins", L"Del", L"Win", L"Menu", L"Sleep", L"Num Lock",
+        L"Scroll Lock"
+    };
+    for(size_t i = 0; i < sizeof(legends)/sizeof(legends[0]); i++) {
+        size_t n = wcslen(legends[i]);
+        LPCWSTR p = text;
+        while((p = wcsstr(p, legends[i])) != NULL) {
+            BOOL leftOk = (p == text) || (p[-1] == L' ') || (p[-1] == L'-') || (p[-1] == L'(');
+            WCHAR next = p[n];
+            BOOL rightOk = (next == L'\0') || (next == L' ') || (next == L'-') || (next == L')');
+            if(leftOk && rightOk) {
+                return TRUE;
+            }
+            p++;
+        }
+    }
+    return FALSE;
+}
+static BOOL tickerIsKeycap(LPCWSTR text, DWORD len) {
+    if(tickerNeedsIconFont(text, len)) {
+        return TRUE;
+    }
+    if(tickerIsLegendText(text)) {
+        return TRUE;
+    }
+    if(len >= 2 && len <= 3 && text[0] == L'F') {
+        for(DWORD i = 1; i < len; i++) {
+            if(text[i] < L'0' || text[i] > L'9') {
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+// Returns 0 for non-mouse chunks, otherwise a mouse action code:
+// low nibble = button (1 left, 2 right, 3 middle, 4 side),
+// high nibble = mode (0 click, 1 down, 2 up, 3 double).
+// 100 = move, 101 = wheel up, 102 = wheel down, 103 = horizontal wheel.
+static int tickerMouseKind(LPCWSTR text, DWORD len) {
+    if(len < 1 || len > 2) {
+        return 0;
+    }
+    int btn = 0;
+    switch(text[0]) {
+        case 0x261C: btn = 1; break;
+        case 0x261E: btn = 2; break;
+        case 0x261D: btn = 3; break;
+        case 0x25C1: btn = 4; break;
+        case 0x2725: return 100;
+        case 0x2912: return 101;
+        case 0x2913: return 102;
+        case 0x2194: return 103;
+        default: return 0;
+    }
+    if(len == 1) {
+        return btn;
+    }
+    if(text[1] == text[0]) {
+        return btn | (3 << 4);
+    }
+    if(text[1] == 0x2193) {
+        return btn | (1 << 4);
+    }
+    if(text[1] == 0x2191) {
+        return btn | (2 << 4);
+    }
+    return 0;
+}
+static void drawMouseGlyph(Graphics* g, const RectF& cap, int kind, REAL r, const Color& fg) {
+    int btn = kind & 0x0F;
+    int mode = (kind >> 4) & 0x0F;
+    BOOL special = (kind >= 100);
+    if(special) {
+        btn = 0;
+        mode = 0;
+    }
+
+    REAL cx = cap.X + cap.Width/2;
+    REAL cy = cap.Y + cap.Height/2;
+    REAL bodyH = cap.Height * 0.68f;
+    REAL bodyW = bodyH * 0.62f;
+    RectF body(cx - bodyW/2, cy - bodyH/2 + 1, bodyW, bodyH);
+
+    GraphicsPath bodyPath;
+    bodyPath.AddArc(body.X, body.Y, bodyW, bodyW, 180, 180);
+    bodyPath.AddArc(body.X, body.Y + bodyH - bodyW, bodyW, bodyW, 0, 180);
+    bodyPath.CloseFigure();
+
+    REAL topH = bodyH * 0.42f;
+    int accentAlpha = (mode == 2) ? (int)(r*140) : (int)(r*255);
+    Color leftColor((BYTE)accentAlpha, 34, 211, 238);
+    Color rightColor((BYTE)accentAlpha, 251, 146, 60);
+    Color midColor((BYTE)accentAlpha, 74, 222, 128);
+    Color sideColor((BYTE)accentAlpha, 192, 132, 252);
+    SolidBrush leftBrush(leftColor), rightBrush(rightColor), midBrush(midColor), sideBrush(sideColor);
+
+    g->SetClip(&bodyPath);
+    if(!special) {
+        if(btn == 1) {
+            g->FillRectangle(&leftBrush, body.X, body.Y, bodyW/2, topH);
+        } else if(btn == 2) {
+            g->FillRectangle(&rightBrush, cx, body.Y, bodyW/2, topH);
+        } else if(btn == 3) {
+            g->FillRectangle(&midBrush, cx - bodyW*0.13f, body.Y, bodyW*0.26f, topH);
+        } else if(btn == 4) {
+            g->FillRectangle(&sideBrush, body.X, body.Y + topH*0.35f, bodyW*0.22f, bodyH*0.38f);
+        }
+    }
+    g->ResetClip();
+
+    RectF wheel(cx - bodyW*0.11f, body.Y + bodyH*0.07f, bodyW*0.22f, bodyH*0.22f);
+    if((!special && btn == 3) || kind == 101 || kind == 102 || kind == 103) {
+        g->FillEllipse(&midBrush, wheel);
+    }
+
+    Pen fgPen(fg, 1.6f);
+    g->DrawPath(&fgPen, &bodyPath);
+    g->DrawLine(&fgPen, cx, body.Y + 1, cx, body.Y + topH);
+    g->DrawEllipse(&fgPen, wheel);
+
+    if(special) {
+        if(kind == 100) {
+            Pen motion(fg, 1.4f);
+            g->DrawLine(&motion, body.X - 5, cy - 4, body.X - 1, cy - 4);
+            g->DrawLine(&motion, body.X - 7, cy + 2, body.X - 2, cy + 2);
+        } else {
+            SolidBrush arrowBrush(fg);
+            REAL ay = body.Y - 2;
+            if(kind == 101) {
+                GraphicsPath tri;
+                tri.AddLine(PointF(cx - 3.5f, ay), PointF(cx + 3.5f, ay));
+                tri.AddLine(PointF(cx + 3.5f, ay), PointF(cx, ay - 5.0f));
+                tri.CloseFigure();
+                g->FillPath(&arrowBrush, &tri);
+            } else if(kind == 102) {
+                GraphicsPath tri;
+                tri.AddLine(PointF(cx - 3.5f, ay - 5.0f), PointF(cx + 3.5f, ay - 5.0f));
+                tri.AddLine(PointF(cx + 3.5f, ay - 5.0f), PointF(cx, ay));
+                tri.CloseFigure();
+                g->FillPath(&arrowBrush, &tri);
+            } else if(kind == 103) {
+                GraphicsPath triL, triR;
+                triL.AddLine(PointF(cx - 2.0f, ay - 4.5f), PointF(cx - 2.0f, ay - 0.5f));
+                triL.AddLine(PointF(cx - 2.0f, ay - 0.5f), PointF(cx - 7.0f, ay - 2.5f));
+                triL.CloseFigure();
+                triR.AddLine(PointF(cx + 2.0f, ay - 4.5f), PointF(cx + 2.0f, ay - 0.5f));
+                triR.AddLine(PointF(cx + 2.0f, ay - 0.5f), PointF(cx + 7.0f, ay - 2.5f));
+                triR.CloseFigure();
+                g->FillPath(&arrowBrush, &triL);
+                g->FillPath(&arrowBrush, &triR);
+            }
+            g->DrawEllipse(&fgPen, wheel);
+        }
+    }
+
+    if(mode == 3) {
+        SolidBrush dotBrush(fg);
+        g->FillEllipse(&dotBrush, cx - 4, body.Y + bodyH - 7, 3.0f, 3.0f);
+        g->FillEllipse(&dotBrush, cx + 1, body.Y + bodyH - 7, 3.0f, 3.0f);
+    }
+}
+static REAL tickerChunkWidth(LPCWSTR text, DWORD len, REAL textWidth) {
+    REAL w = textWidth + 2*labelSettings.borderSize;
+    if(keyIconStyle) {
+        if(tickerMouseKind(text, len) != 0) {
+            REAL minW = tickerLabelHeight * 1.25f;
+            if(w < minW) {
+                w = minW;
+            }
+        } else if(len == 1 && text[0] == 0x2423) { // wide spacebar
+            REAL minW = tickerLabelHeight * 1.6f;
+            if(w < minW) {
+                w = minW;
+            }
+        }
+    }
+    return w;
+}
+static const Font* tickerFontFor(LPCWSTR text, DWORD len) {
+    if(keyIconStyle) {
+        if(iconFontPlus && tickerNeedsIconFont(text, len)) {
+            return iconFontPlus;
+        }
+        if(legendFontPlus) {
+            return legendFontPlus;
+        }
+    }
+    return fontPlus;
+}
+struct TickerCapStyle {
+    REAL radius;
+    REAL insetY;
+    int borderWidth;
+    BOOL shadow;
+    BOOL glow;
+    Color top, bottom, border, text;
+};
+static Color capColorRef(COLORREF c, int alpha) {
+    return Color((BYTE)alpha, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+static Color capLighten(COLORREF c, REAL f) {
+    int r = GetRValue(c) + (int)((255 - GetRValue(c))*f);
+    int g = GetGValue(c) + (int)((255 - GetGValue(c))*f);
+    int b = GetBValue(c) + (int)((255 - GetBValue(c))*f);
+    return Color(255, (BYTE)r, (BYTE)g, (BYTE)b);
+}
+static TickerCapStyle getTickerCapStyle() {
+    TickerCapStyle s;
+    s.radius = 6;
+    s.insetY = 3;
+    s.borderWidth = 1;
+    s.shadow = TRUE;
+    s.glow = FALSE;
+    s.top = Color(255, 96, 165, 250);
+    s.bottom = Color(255, 37, 99, 235);
+    s.border = Color(255, 30, 64, 175);
+    s.text = Color(255, 255, 255, 255);
+    switch(keyCapStyle) {
+        case 1: // 简约
+            break;
+        case 2: // Cherry
+            s.radius = 5;
+            s.insetY = 2;
+            s.borderWidth = 2;
+            s.top = Color(255, 250, 250, 245);
+            s.bottom = Color(255, 222, 219, 207);
+            s.border = Color(255, 168, 163, 147);
+            s.text = Color(255, 45, 45, 45);
+            break;
+        case 3: // OEM
+            s.radius = 4;
+            s.insetY = 2;
+            s.borderWidth = 2;
+            s.top = Color(255, 68, 68, 68);
+            s.bottom = Color(255, 30, 30, 30);
+            s.border = Color(255, 8, 8, 8);
+            s.text = Color(255, 255, 255, 255);
+            break;
+        case 4: // SA
+            s.radius = 14;
+            s.insetY = 1;
+            s.borderWidth = 2;
+            s.top = Color(255, 148, 163, 184);
+            s.bottom = Color(255, 71, 85, 105);
+            s.border = Color(255, 30, 41, 59);
+            s.text = Color(255, 255, 255, 255);
+            break;
+        case 5: // 苹果
+            s.radius = 9;
+            s.insetY = 3;
+            s.borderWidth = 1;
+            s.top = Color(255, 255, 255, 255);
+            s.bottom = Color(255, 226, 229, 234);
+            s.border = Color(255, 188, 193, 201);
+            s.text = Color(255, 31, 41, 55);
+            break;
+        case 6: // 霓虹
+            s.radius = 8;
+            s.insetY = 2;
+            s.borderWidth = 2;
+            s.glow = TRUE;
+            s.top = Color(255, 30, 41, 59);
+            s.bottom = Color(255, 15, 23, 42);
+            s.border = Color(255, 34, 211, 238);
+            s.text = Color(255, 165, 243, 252);
+            break;
+        case 7: // 自定义
+            s.radius = 8;
+            s.insetY = 3;
+            s.borderWidth = 1;
+            s.top = capLighten(labelSettings.bgColor, 0.28f);
+            s.bottom = capColorRef(labelSettings.bgColor, 255);
+            s.border = capColorRef(labelSettings.borderColor, 255);
+            s.text = capColorRef(labelSettings.textColor, 255);
+            break;
+        default:
+            break;
+    }
+    return s;
+}
 // Draws every ticker chunk as its own label, flowing from the right edge to
 // the left. Chunks are separated by `labelSpacing` pixels.
 static void drawTicker() {
@@ -313,7 +618,6 @@ static void drawTicker() {
     REAL gap = (REAL)labelSpacing;
     REAL right = band.X + band.Width - labelSettings.borderSize;
     REAL cursor = right;
-    REAL totalWidth = 0;
     REAL xs[MAXLABELS];
     REAL ws[MAXLABELS];
 
@@ -321,11 +625,13 @@ static void drawTicker() {
         DWORD i = k - 1;
         KeyLabel &kl = keyLabels[i];
         DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
+        int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
+        DWORD measureLen = mouseKind ? kl.length : vis;
         RectF box;
-        if(vis > 0) {
-            gCanvas->MeasureString(kl.text, (INT)vis, fontPlus, PointF(0, 0), &box);
+        if(measureLen > 0) {
+            gCanvas->MeasureString(kl.text, (INT)measureLen, tickerFontFor(kl.text, kl.length), PointF(0, 0), &box);
         }
-        REAL w = box.Width + 2*labelSettings.borderSize;
+        REAL w = tickerChunkWidth(kl.text, kl.length, box.Width);
         if(w < labelSettings.cornerSize + 1) {
             w = (REAL)labelSettings.cornerSize + 1;
         }
@@ -333,11 +639,7 @@ static void drawTicker() {
         xs[i] = x;
         ws[i] = w;
         kl.rect = RectF(x, band.Y, w, band.Height);
-        totalWidth += w;
         cursor = x - gap;
-    }
-    if(labelCount > 1) {
-        totalWidth += gap * (labelCount - 1);
     }
 
     // one continuous bar behind all chunks so the spacing between them is
@@ -353,29 +655,71 @@ static void drawTicker() {
 
     for(DWORD i = 0; i < labelCount; i++) {
         DWORD vis = (keyLabels[i].reveal < keyLabels[i].length) ? keyLabels[i].reveal : keyLabels[i].length;
-        if(vis > 0) {
-            gCanvas->DrawString(keyLabels[i].text, (INT)vis, fontPlus,
+        int mouseKind = keyIconStyle ? tickerMouseKind(keyLabels[i].text, keyLabels[i].length) : 0;
+        if(vis == 0 && mouseKind == 0) {
+            continue;
+        }
+        const Font* tf = tickerFontFor(keyLabels[i].text, keyLabels[i].length);
+        BOOL isCap = keyIconStyle && tickerIsKeycap(keyLabels[i].text, keyLabels[i].length);
+        if(isCap) {
+            TickerCapStyle cs = getTickerCapStyle();
+            RectF cap(xs[i] + 1, band.Y + cs.insetY, ws[i] - 2, band.Height - 2*cs.insetY);
+            if(cap.Height < 4) {
+                cap.Height = 4;
+            }
+            REAL radius = cs.radius;
+            if(radius > cap.Width/2) {
+                radius = cap.Width/2;
+            }
+            if(radius > cap.Height/2) {
+                radius = cap.Height/2;
+            }
+
+            if(cs.shadow) {
+                RectF sh(cap.X, cap.Y + 2, cap.Width, cap.Height);
+                SolidBrush shBrush(Color((int)(r*70), 0, 0, 0));
+                Pen shPen(Color((int)(r*70), 0, 0, 0), 1.0f);
+                drawLabelFrame(gCanvas, &shPen, &shBrush, sh, radius);
+            }
+            if(cs.glow) {
+                SolidBrush noBrush(Color(0, 0, 0, 0));
+                RectF gr(cap.X - 2, cap.Y - 2, cap.Width + 4, cap.Height + 4);
+                REAL gr2 = radius + 2;
+                if(gr2 > gr.Width/2) {
+                    gr2 = gr.Width/2;
+                }
+                if(gr2 > gr.Height/2) {
+                    gr2 = gr.Height/2;
+                }
+                Pen glowPen(Color((int)(r*90), cs.border.GetR(), cs.border.GetG(), cs.border.GetB()), (REAL)(cs.borderWidth + 5));
+                drawLabelFrame(gCanvas, &glowPen, &noBrush, gr, gr2);
+            }
+
+            Color top((BYTE)(cs.top.GetA()*r), cs.top.GetR(), cs.top.GetG(), cs.top.GetB());
+            Color bottom((BYTE)(cs.bottom.GetA()*r), cs.bottom.GetR(), cs.bottom.GetG(), cs.bottom.GetB());
+            Color border((BYTE)(cs.border.GetA()*r), cs.border.GetR(), cs.border.GetG(), cs.border.GetB());
+            Color textCol((BYTE)(cs.text.GetA()*r), cs.text.GetR(), cs.text.GetG(), cs.text.GetB());
+            LinearGradientBrush grad(PointF(cap.X, cap.Y), PointF(cap.X, cap.Y + cap.Height), top, bottom);
+            Pen capPen(border, (REAL)cs.borderWidth);
+            drawLabelFrame(gCanvas, &capPen, &grad, cap, radius);
+
+            if(mouseKind) {
+                drawMouseGlyph(gCanvas, cap, mouseKind, r, textCol);
+            } else {
+                RectF box;
+                gCanvas->MeasureString(keyLabels[i].text, (INT)vis, tf, PointF(0, 0), &box);
+                SolidBrush capText(textCol);
+                gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
+                        PointF(cap.X + (cap.Width - box.Width)/2, cap.Y + (cap.Height - box.Height)/2),
+                        &capText);
+            }
+        } else {
+            gCanvas->DrawString(keyLabels[i].text, (INT)vis, tf,
                     PointF(xs[i] + labelSettings.borderSize, band.Y + labelSettings.borderSize),
                     &textBrushPlus);
         }
     }
 
-    REAL trackX = band.X + labelSettings.borderSize;
-    REAL trackW = band.Width - 2*labelSettings.borderSize;
-    if(trackW > 0) {
-        REAL barY = band.Y + band.Height + TICKER_BAR_GAP;
-        SolidBrush trackBrush(Color::Color(BR((int)(r*70), labelSettings.bgColor)));
-        gCanvas->FillRectangle(&trackBrush, trackX, barY, trackW, (REAL)TICKER_BAR_HEIGHT);
-        REAL ratio = totalWidth / trackW;
-        if(ratio > 1.0f) {
-            ratio = 1.0f;
-        }
-        REAL fillW = trackW * ratio;
-        if(fillW > 0) {
-            SolidBrush fillBrush(Color::Color(BR(borderAlpha, labelSettings.borderColor)));
-            gCanvas->FillRectangle(&fillBrush, trackX + trackW - fillW, barY, fillW, (REAL)TICKER_BAR_HEIGHT);
-        }
-    }
 }
 void updateLabel(int i) {
     if(tickerMode) {
@@ -515,7 +859,7 @@ static REAL tickerTextWidth(LPCWSTR text, DWORD len) {
         return 0;
     }
     RectF box;
-    gCanvas->MeasureString(text, (INT)len, fontPlus, PointF(0, 0), &box);
+    gCanvas->MeasureString(text, (INT)len, tickerFontFor(text, len), PointF(0, 0), &box);
     return box.Width;
 }
 static REAL tickerMaxWidth() {
@@ -524,7 +868,8 @@ static REAL tickerMaxWidth() {
 static REAL tickerContentWidth() {
     REAL w = 0;
     for(DWORD i = 0; i < labelCount; i++) {
-        w += tickerTextWidth(keyLabels[i].text, keyLabels[i].length) + 2*labelSettings.borderSize;
+        w += tickerChunkWidth(keyLabels[i].text, keyLabels[i].length,
+                tickerTextWidth(keyLabels[i].text, keyLabels[i].length));
         if(i + 1 < labelCount) {
             w += labelSpacing;
         }
@@ -538,7 +883,7 @@ static void tickerResetLine() {
 static void tickerAddChunk(LPCWSTR text, size_t newLen) {
     if(labelCount > 0) {
         REAL total = tickerContentWidth() + labelSpacing
-                   + tickerTextWidth(text, (DWORD)newLen) + 2*labelSettings.borderSize;
+                   + tickerChunkWidth(text, (DWORD)newLen, tickerTextWidth(text, (DWORD)newLen));
         if(total > tickerMaxWidth()) {
             tickerResetLine();
         }
@@ -567,7 +912,8 @@ static void tickerShowText(LPCWSTR text, size_t newLen, int behavior) {
         kl.length = (DWORD)newLen;
         kl.reveal = 0;
         tickerAlloc = kl.text + newLen + 1;
-    } else if(behavior == 1 || labelCount == 0 || newStrokeCount <= 0) {
+    } else if(behavior == 1 || labelCount == 0 || newStrokeCount <= 0
+              || (keyIconStyle && tickerIsKeycap(keyLabels[labelCount-1].text, keyLabels[labelCount-1].length))) {
         tickerAddChunk(text, newLen);
     } else {
         KeyLabel &kl = keyLabels[labelCount-1];
@@ -712,11 +1058,44 @@ void prepareLabels() {
         delete fontPlus;
     }
     fontPlus = new Font(hdc, hlabelFont);
+
+    // Dedicated icon font, so symbol icons render even when the user selected
+    // a text font that does not contain them.
+    LOGFONT iconLogFont = labelSettings.font;
+    iconLogFont.lfCharSet = DEFAULT_CHARSET;
+    wcscpy_s(iconLogFont.lfFaceName, LF_FACESIZE, L"Segoe UI Symbol");
+    if(iconFontPlus) {
+        delete iconFontPlus;
+    }
+    iconFontPlus = new Font(hdc, &iconLogFont);
+
+    // Clean sans font for keyboard-like legends (Ctrl, Enter, Backspace...).
+    LOGFONT legendLogFont = labelSettings.font;
+    legendLogFont.lfCharSet = DEFAULT_CHARSET;
+    legendLogFont.lfWeight = FW_SEMIBOLD;
+    wcscpy_s(legendLogFont.lfFaceName, LF_FACESIZE, L"Segoe UI");
+    if(legendFontPlus) {
+        delete legendFontPlus;
+    }
+    legendFontPlus = new Font(hdc, &legendLogFont);
+
     ReleaseDC(hMainWnd, hdc);
 
     if(tickerMode) {
-        RectF box;
+        RectF box, iconBox;
         gCanvas->MeasureString(L"Ay", 2, fontPlus, PointF(0, 0), &box);
+        if(keyIconStyle && iconFontPlus) {
+            gCanvas->MeasureString(L"⌫", 1, iconFontPlus, PointF(0, 0), &iconBox);
+            if(iconBox.Height > box.Height) {
+                box.Height = iconBox.Height;
+            }
+        }
+        if(keyIconStyle && legendFontPlus) {
+            gCanvas->MeasureString(L"Ctrl", 4, legendFontPlus, PointF(0, 0), &iconBox);
+            if(iconBox.Height > box.Height) {
+                box.Height = iconBox.Height;
+            }
+        }
         tickerLabelHeight = box.Height + 2*labelSettings.borderSize;
         gCanvas->Clear(clearColor);
         drawTicker();
@@ -890,6 +1269,8 @@ void saveSettings() {
     writeSettingInt(L"keyAutoRepeat", keyAutoRepeat);
     writeSettingInt(L"mergeMouseActions", mergeMouseActions);
     writeSettingInt(L"alignment", alignment);
+    writeSettingInt(L"keyIconStyle", keyIconStyle);
+    writeSettingInt(L"keyCapStyle", keyCapStyle);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
     writeSettingInt(L"draggableLabel", draggableLabel);
     if (draggableLabel) {
@@ -946,6 +1327,12 @@ void loadSettings() {
     keyAutoRepeat = GetPrivateProfileInt(L"KeyCastOW", L"keyAutoRepeat", 1, iniFile);
     mergeMouseActions = GetPrivateProfileInt(L"KeyCastOW", L"mergeMouseActions", 1, iniFile);
     alignment = GetPrivateProfileInt(L"KeyCastOW", L"alignment", 1, iniFile);
+    int legacyIconStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyIconStyle", 0, iniFile);
+    keyCapStyle = GetPrivateProfileInt(L"KeyCastOW", L"keyCapStyle", legacyIconStyle ? 1 : 0, iniFile);
+    if(keyCapStyle < 0 || keyCapStyle > 7) {
+        keyCapStyle = 0;
+    }
+    keyIconStyle = keyCapStyle ? 1 : 0;
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = GetPrivateProfileInt(L"KeyCastOW", L"draggableLabel", 0, iniFile);
     if (draggableLabel) {
@@ -1008,6 +1395,7 @@ void renderSettingsData(HWND hwndDlg) {
     swprintf(tmp, 256, L"%c", MapVirtualKey(tcKey, MAPVK_VK_TO_CHAR));
     SetDlgItemText(hwndDlg, IDC_TCKEY, tmp);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT), alignment);
+    ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE), keyCapStyle);
 }
 void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
     WCHAR tmp[256];
@@ -1107,11 +1495,23 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         desktopRect.bottom - desktopRect.top - settingsDlgRect.bottom + settingsDlgRect.top, 0, 0, SWP_NOSIZE);
                 GetWindowRect(hwndDlg, &settingsDlgRect);
                 CreateToolTip(hwndDlg, IDC_COMBSCHEME, L"[+] 显示组合键，例如 [Alt + Tab]。");
+                CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
                 HWND hCtrl = GetDlgItem(hwndDlg, IDC_ALIGNMENT);
                 ComboBox_ResetContent(hCtrl);
                 ComboBox_InsertString(hCtrl, 0, L"左");
                 ComboBox_InsertString(hCtrl, 1, L"右");
                 ComboBox_SetCurSel(hCtrl, alignment);
+                HWND hStyle = GetDlgItem(hwndDlg, IDC_KEYICONSTYLE);
+                ComboBox_ResetContent(hStyle);
+                ComboBox_InsertString(hStyle, 0, L"文本");
+                ComboBox_InsertString(hStyle, 1, L"简约键帽");
+                ComboBox_InsertString(hStyle, 2, L"Cherry 键帽");
+                ComboBox_InsertString(hStyle, 3, L"OEM 键帽");
+                ComboBox_InsertString(hStyle, 4, L"SA 球帽");
+                ComboBox_InsertString(hStyle, 5, L"苹果键帽");
+                ComboBox_InsertString(hStyle, 6, L"霓虹键帽");
+                ComboBox_InsertString(hStyle, 7, L"自定义");
+                ComboBox_SetCurSel(hStyle, keyCapStyle);
                 if(tickerMode) {
                     // position is fixed above the taskbar in ticker mode
                     EnableWindow(GetDlgItem(hwndDlg, IDC_POSITION), FALSE);
@@ -1229,6 +1629,11 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     }
                     GetDlgItemText(hwndDlg, IDC_TCKEY, tmp, 256);
                     alignment = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ALIGNMENT));
+                    keyCapStyle = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_KEYICONSTYLE));
+                    if(keyCapStyle < 0 || keyCapStyle > 7) {
+                        keyCapStyle = 0;
+                    }
+                    keyIconStyle = keyCapStyle ? 1 : 0;
                     if(tcModifiers != 0 && tmp[0] != '\0') {
                         tcKey = VkKeyScanEx(tmp[0], GetKeyboardLayout(0));
                         UnregisterHotKey(NULL, 1);
@@ -1597,6 +2002,8 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     UnregisterHotKey(NULL, 1);
     delete gCanvas;
     delete fontPlus;
+    delete iconFontPlus;
+    delete legendFontPlus;
 #ifdef _DEBUG
     fclose(capStream);
     fclose(logStream);
