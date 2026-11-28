@@ -37,7 +37,8 @@ ArchitecturesAllowed=x86 x64
 MinVersion=6.1sp1
 CloseApplications=yes
 RestartApplications=no
-AppMutex=Local\TypeLens_SingleInstance
+; 不设 AppMutex：安装/卸载前由下面的 PrepareToInstall 直接结束正在运行的实例，
+; 避免用户在程序运行时双击安装包被“程序正在运行”拦住。
 VersionInfoVersion=3.0.0.0
 VersionInfoCompany=TypeLens
 VersionInfoDescription=TypeLens Setup
@@ -108,7 +109,6 @@ Name: "autostart"; Description: "{cm:AutoStartApp}"; GroupDescription: "{cm:Star
 [Files]
 Source: "..\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Release\sound\*"; DestDir: "{app}\sound"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "Enhanced Keystroke Visualizer for Windows"

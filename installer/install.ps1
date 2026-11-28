@@ -124,7 +124,7 @@ if (Test-Path -LiteralPath $sourceSound) {
     Copy-Item -LiteralPath $sourceSound -Destination $destSound -Recurse -Force
 }
 
-foreach ($doc in @('README.md', 'LICENSE')) {
+foreach ($doc in @('LICENSE')) {
     $src = Join-Path $repoRoot $doc
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination $InstallDir -Force

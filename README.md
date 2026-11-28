@@ -9,6 +9,24 @@
 > keystrokes on screen and keeps local usage statistics (keys, shortcuts, mouse,
 > apps, WPM). Portable, no runtime dependencies, nothing is uploaded.
 
+## 界面截图
+
+**按键显示（可叠加在录屏画面上）**
+
+![按键显示效果](docs/screenshots/overlay.png)
+
+**设置窗口**
+
+![设置窗口](docs/screenshots/settings.png)
+
+**统计窗口**
+
+![统计窗口](docs/screenshots/statistics.png)
+
+**关于**
+
+![关于窗口](docs/screenshots/about.png)
+
 ## 功能
 
 ### 按键显示
