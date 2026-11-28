@@ -94,6 +94,8 @@ int keyIconStyle = 0;
 // letter.wav / space.wav / enter.wav / backspace.wav / bell.wav.
 BOOL soundEnabled = FALSE;
 WCHAR soundThemeName[64] = L"Bird";
+BOOL mouseSoundEnabled = FALSE;
+WCHAR mouseSoundThemeName[64] = L"typewriter";
 #define MAX_SOUND_THEMES 64
 static WCHAR soundThemeList[MAX_SOUND_THEMES][64];
 static int soundThemeListCount = 0;
@@ -222,8 +224,8 @@ struct SoundScheme {
     WCHAR backspace[SOUND_NAME_LEN];
     WCHAR bell[SOUND_NAME_LEN];
 };
-static SoundScheme gScheme;
-static WCHAR gSchemeDir[64] = L"";
+static SoundScheme gScheme, gMouseScheme;
+static WCHAR gSchemeDir[64] = L"", gMouseSchemeDir[64] = L"";
 
 static unsigned soundRand() {
     static unsigned seed = 0;
@@ -255,15 +257,15 @@ static void splitSoundList(LPWSTR list, WCHAR dest[][SOUND_NAME_LEN], int &count
         tok = wcstok_s(NULL, L",;", &ctx);
     }
 }
-static void loadSoundScheme(LPCWSTR themeDir) {
+static void loadSoundSchemeEx(LPCWSTR themeDir, SoundScheme &scheme, WCHAR *schemeDir) {
     if(!themeDir || !themeDir[0]) {
         return;
     }
-    if(_wcsicmp(gSchemeDir, themeDir) == 0) {
+    if(_wcsicmp(schemeDir, themeDir) == 0) {
         return;
     }
-    wcscpy_s(gSchemeDir, themeDir);
-    memset(&gScheme, 0, sizeof(gScheme));
+    wcscpy_s(schemeDir, 64, themeDir);
+    memset(&scheme, 0, sizeof(scheme));
     const WCHAR* root = soundRootDir();
     if(!root) {
         return;
@@ -277,36 +279,42 @@ static void loadSoundScheme(LPCWSTR themeDir) {
         if(!buf[0]) {
             GetPrivateProfileString(L"Sound", L"letter", L"", buf, 4096, ini);
         }
-        splitSoundList(buf, gScheme.letters, gScheme.letterCount);
-        GetPrivateProfileString(L"Sound", L"space", L"", gScheme.space, SOUND_NAME_LEN, ini);
-        GetPrivateProfileString(L"Sound", L"enter", L"", gScheme.enter, SOUND_NAME_LEN, ini);
-        GetPrivateProfileString(L"Sound", L"backspace", L"", gScheme.backspace, SOUND_NAME_LEN, ini);
-        GetPrivateProfileString(L"Sound", L"bell", L"", gScheme.bell, SOUND_NAME_LEN, ini);
+        splitSoundList(buf, scheme.letters, scheme.letterCount);
+        GetPrivateProfileString(L"Sound", L"space", L"", scheme.space, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"enter", L"", scheme.enter, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"backspace", L"", scheme.backspace, SOUND_NAME_LEN, ini);
+        GetPrivateProfileString(L"Sound", L"bell", L"", scheme.bell, SOUND_NAME_LEN, ini);
     }
-    if(gScheme.letterCount == 0) {
-        wcscpy_s(gScheme.letters[0], L"letter.wav");
-        gScheme.letterCount = 1;
+    if(scheme.letterCount == 0) {
+        wcscpy_s(scheme.letters[0], L"letter.wav");
+        scheme.letterCount = 1;
     }
     if(!hasManifest) {
-        if(!gScheme.space[0]) {
-            wcscpy_s(gScheme.space, L"space.wav");
+        if(!scheme.space[0]) {
+            wcscpy_s(scheme.space, L"space.wav");
         }
-        if(!gScheme.enter[0]) {
-            wcscpy_s(gScheme.enter, L"enter.wav");
+        if(!scheme.enter[0]) {
+            wcscpy_s(scheme.enter, L"enter.wav");
         }
-        if(!gScheme.backspace[0]) {
-            wcscpy_s(gScheme.backspace, L"backspace.wav");
+        if(!scheme.backspace[0]) {
+            wcscpy_s(scheme.backspace, L"backspace.wav");
         }
-        if(!gScheme.bell[0]) {
-            wcscpy_s(gScheme.bell, L"bell.wav");
+        if(!scheme.bell[0]) {
+            wcscpy_s(scheme.bell, L"bell.wav");
         }
     }
 }
-static LPCWSTR soundPickLetter() {
-    if(gScheme.letterCount <= 0) {
+static void loadSoundScheme(LPCWSTR themeDir) {
+    loadSoundSchemeEx(themeDir, gScheme, gSchemeDir);
+}
+static LPCWSTR soundPickLetterFrom(const SoundScheme &scheme) {
+    if(scheme.letterCount <= 0) {
         return NULL;
     }
-    return gScheme.letters[soundRand() % (unsigned)gScheme.letterCount];
+    return scheme.letters[soundRand() % (unsigned)scheme.letterCount];
+}
+static LPCWSTR soundPickLetter() {
+    return soundPickLetterFrom(gScheme);
 }
 static void playSoundThemeFile(LPCWSTR themeDir, LPCWSTR fileName) {
     const WCHAR* root = soundRootDir();
@@ -344,23 +352,42 @@ void previewSoundTheme(LPCWSTR themeDir) {
     loadSoundScheme(themeDir);
     playSoundThemeFile(themeDir, soundPickLetter());
 }
-static void refreshSoundThemeCombo(HWND hwndDlg) {
-    HWND hSound = GetDlgItem(hwndDlg, IDC_SOUNDTHEME);
+// Mouse clicks use a separate theme/cache so the keyboard and mouse can use
+// different packs without reloading the scheme on every event.
+void playMouseSound() {
+    if(!mouseSoundEnabled) {
+        return;
+    }
+    LPCWSTR theme = mouseSoundThemeName[0] ? mouseSoundThemeName : soundThemeName;
+    loadSoundSchemeEx(theme, gMouseScheme, gMouseSchemeDir);
+    LPCWSTR file = gMouseScheme.bell[0] ? gMouseScheme.bell : soundPickLetterFrom(gMouseScheme);
+    playSoundThemeFile(theme, file);
+}
+void previewMouseSoundTheme(LPCWSTR themeDir) {
+    loadSoundSchemeEx(themeDir, gMouseScheme, gMouseSchemeDir);
+    playSoundThemeFile(themeDir, soundPickLetterFrom(gMouseScheme));
+}
+static void refreshSoundThemeComboFor(HWND hwndDlg, int comboId, LPCWSTR selected) {
+    HWND hSound = GetDlgItem(hwndDlg, comboId);
     if(!hSound) {
         return;
     }
-    scanSoundThemes();
     ComboBox_ResetContent(hSound);
     for(int i = 0; i < soundThemeListCount; i++) {
         ComboBox_InsertString(hSound, i, soundDisplayName(soundThemeList[i]));
     }
-    int sel = soundThemeIndex(soundThemeName);
+    int sel = soundThemeIndex(selected);
     if(sel < 0 && soundThemeListCount > 0) {
         sel = 0;
     }
     if(sel >= 0) {
         ComboBox_SetCurSel(hSound, sel);
     }
+}
+static void refreshSoundThemeCombo(HWND hwndDlg) {
+    scanSoundThemes();
+    refreshSoundThemeComboFor(hwndDlg, IDC_SOUNDTHEME, soundThemeName);
+    refreshSoundThemeComboFor(hwndDlg, IDC_MOUSESOUNDTHEME, mouseSoundThemeName);
 }
 // The settings dialog keeps its own copy of the two keycap switches so that
 // flipping styles back and forth does not lose the user's choice and a
@@ -1828,6 +1855,8 @@ void saveSettings() {
     writeSettingInt(L"keyCapUseLabelFont", keyCapUseLabelFont);
     writeSettingInt(L"soundEnabled", soundEnabled);
     WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
+    writeSettingInt(L"mouseSoundEnabled", mouseSoundEnabled);
+    WritePrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", mouseSoundThemeName, iniFile);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
     writeSettingInt(L"draggableLabel", draggableLabel);
     if (draggableLabel) {
@@ -1909,6 +1938,8 @@ void loadSettings() {
     keyCapUseLabelFont = GetPrivateProfileInt(L"KeyCastOW", L"keyCapUseLabelFont", 0, iniFile) ? TRUE : FALSE;
     soundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"soundEnabled", 0, iniFile);
     GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"typewriter", soundThemeName, 64, iniFile);
+    mouseSoundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"mouseSoundEnabled", 0, iniFile);
+    GetPrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", L"typewriter", mouseSoundThemeName, 64, iniFile);
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = FALSE; // the ticker is click-through now
     SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
@@ -1953,7 +1984,8 @@ static const int settingsTab2[] = {
 };
 static const int settingsTab3[] = {
     IDC_GRP_SOUND, IDC_SOUNDENABLED, IDC_LBL_SOUND_THEME, IDC_SOUNDTHEME,
-    IDC_SOUNDTEST
+    IDC_SOUNDTEST, IDC_GRP_MOUSE_SOUND, IDC_MOUSESOUNDENABLED,
+    IDC_LBL_MOUSE_SOUND_THEME, IDC_MOUSESOUNDTHEME, IDC_MOUSESOUNDTEST
 };
 
 static void showControlArray(HWND hwndDlg, const int* ids, int count, BOOL show) {
@@ -2110,9 +2142,12 @@ void renderSettingsData(HWND hwndDlg) {
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERDIR), tickerDirection);
     ComboBox_SetCurSel(GetDlgItem(hwndDlg, IDC_TICKERPOS), tickerVertical);
     CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_MOUSESOUNDENABLED, mouseSoundEnabled ? BST_CHECKED : BST_UNCHECKED);
     refreshSoundThemeCombo(hwndDlg);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME), mouseSoundEnabled);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), mouseSoundEnabled);
 }
 void getLabelSettings(HWND hwndDlg, LabelSettings &lblSettings) {
     lblSettings.keyStrokeDelay = getSlider(hwndDlg, IDC_KEYSTROKEDELAY);
@@ -2461,6 +2496,21 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         }
                     }
                     return TRUE;
+                case IDC_MOUSESOUNDENABLED:
+                    {
+                        BOOL en = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MOUSESOUNDENABLED));
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME), en);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTEST), en);
+                    }
+                    return TRUE;
+                case IDC_MOUSESOUNDTEST:
+                    {
+                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME));
+                        if(sel >= 0 && sel < soundThemeListCount) {
+                            previewMouseSoundTheme(soundThemeList[sel]);
+                        }
+                    }
+                    return TRUE;
                 case IDC_RESTOREDEFAULTS:
                     if(MessageBox(hwndDlg, L"确定恢复所有设置为默认值吗？", L"恢复默认",
                             MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -2552,6 +2602,13 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
                         if(sel >= 0 && sel < soundThemeListCount) {
                             wcscpy_s(soundThemeName, soundThemeList[sel]);
+                        }
+                    }
+                    mouseSoundEnabled = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MOUSESOUNDENABLED));
+                    {
+                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_MOUSESOUNDTHEME));
+                        if(sel >= 0 && sel < soundThemeListCount) {
+                            wcscpy_s(mouseSoundThemeName, soundThemeList[sel]);
                         }
                     }
                     prepareLabels();

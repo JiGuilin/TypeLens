@@ -215,6 +215,7 @@ extern WCHAR deferredLabel[64];
 HHOOK kbdhook, moshook;
 void showText(LPCWSTR text, int behavior = 0);
 void playKeySound(UINT vk, BOOL special);
+void playMouseSound();
 void fadeLastLabel(BOOL weither);
 void positionOrigin(int action, POINT &pt);
 
@@ -478,6 +479,7 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
         MSLLHOOKSTRUCT* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
 
         if (!(ms->flags & LLMHF_INJECTED)) {
+            playMouseSound();
             if(idx == 10) {
                 if(keyIconStyle) {
                     swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"⤒" : L"⤓");
