@@ -1066,6 +1066,23 @@ static int tickerMouseKind(LPCWSTR text, DWORD len) {
     }
     return 0;
 }
+// Like tickerMouseKind, but also recognizes a mouse glyph at the end of a
+// combined label such as "Ctrl - ☜↓". `prefixLen` receives the number of
+// characters before the glyph (0 for a plain mouse label).
+static int tickerMouseKindEx(LPCWSTR text, DWORD len, DWORD &prefixLen) {
+    for(DWORD p = 0; p < len; p++) {
+        int kind = tickerMouseKind(text + p, len - p);
+        if(kind) {
+            while(p > 0 && (text[p-1] == L' ' || text[p-1] == L'\t')) {
+                p--;
+            }
+            prefixLen = p;
+            return kind;
+        }
+    }
+    prefixLen = 0;
+    return 0;
+}
 static void drawMouseGlyph(Graphics* g, const RectF& cap, int kind, REAL r, const Color& fg) {
     int btn = kind & 0x0F;
     int mode = (kind >> 4) & 0x0F;
@@ -1450,6 +1467,9 @@ static void drawTicker() {
     REAL bandRight = band.X + band.Width - labelSettings.borderSize;
     REAL xs[MAXLABELS], ws[MAXLABELS], tws[MAXLABELS], ths[MAXLABELS];
     const Font* tfs[MAXLABELS];
+    int mouseKinds[MAXLABELS];
+    DWORD mousePrefixLens[MAXLABELS];
+    REAL mousePrefixWs[MAXLABELS], mousePrefixHs[MAXLABELS];
     REAL totalW = 0;
 
     if(tickerDirection == 0) {
@@ -1459,12 +1479,25 @@ static void drawTicker() {
             DWORD i = k - 1;
             KeyLabel &kl = keyLabels[i];
             DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
-            int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
-            DWORD measureLen = mouseKind ? kl.length : vis;
+            int mouseKind = 0;
+            DWORD mousePrefix = 0;
+            if(keyIconStyle) {
+                mouseKind = tickerMouseKindEx(kl.text, kl.length, mousePrefix);
+            }
             const Font* tf = tickerFontFor(kl.text, kl.length);
-            REAL tw = 0, th = 0;
-            if(measureLen > 0) {
-                measureChunk(kl, measureLen, tf, tw, th);
+            REAL tw = 0, th = 0, prefixW = 0, prefixH = 0;
+            if(mouseKind) {
+                if(mousePrefix > 0) {
+                    const Font* pf = tickerFontFor(kl.text, mousePrefix);
+                    RectF pb;
+                    gCanvas->MeasureString(kl.text, (INT)mousePrefix, pf, PointF(0, 0), &pb);
+                    prefixW = pb.Width;
+                    prefixH = pb.Height;
+                    tw = prefixW + tickerLabelHeight * 0.62f;
+                    th = pb.Height;
+                }
+            } else {
+                measureChunk(kl, vis, tf, tw, th);
             }
             REAL w = tickerChunkWidth(kl.text, kl.length, tw);
             if(w < labelSettings.cornerSize + 1) {
@@ -1476,6 +1509,10 @@ static void drawTicker() {
             tws[i] = tw;
             ths[i] = th;
             tfs[i] = tf;
+            mouseKinds[i] = mouseKind;
+            mousePrefixLens[i] = mousePrefix;
+            mousePrefixWs[i] = prefixW;
+            mousePrefixHs[i] = prefixH;
             totalW += w;
             if(i + 1 < labelCount) {
                 totalW += gap;
@@ -1489,12 +1526,25 @@ static void drawTicker() {
         for(DWORD i = 0; i < labelCount; i++) {
             KeyLabel &kl = keyLabels[i];
             DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
-            int mouseKind = keyIconStyle ? tickerMouseKind(kl.text, kl.length) : 0;
-            DWORD measureLen = mouseKind ? kl.length : vis;
+            int mouseKind = 0;
+            DWORD mousePrefix = 0;
+            if(keyIconStyle) {
+                mouseKind = tickerMouseKindEx(kl.text, kl.length, mousePrefix);
+            }
             const Font* tf = tickerFontFor(kl.text, kl.length);
-            REAL tw = 0, th = 0;
-            if(measureLen > 0) {
-                measureChunk(kl, measureLen, tf, tw, th);
+            REAL tw = 0, th = 0, prefixW = 0, prefixH = 0;
+            if(mouseKind) {
+                if(mousePrefix > 0) {
+                    const Font* pf = tickerFontFor(kl.text, mousePrefix);
+                    RectF pb;
+                    gCanvas->MeasureString(kl.text, (INT)mousePrefix, pf, PointF(0, 0), &pb);
+                    prefixW = pb.Width;
+                    prefixH = pb.Height;
+                    tw = prefixW + tickerLabelHeight * 0.62f;
+                    th = pb.Height;
+                }
+            } else {
+                measureChunk(kl, vis, tf, tw, th);
             }
             REAL w = tickerChunkWidth(kl.text, kl.length, tw);
             if(w < labelSettings.cornerSize + 1) {
@@ -1505,6 +1555,10 @@ static void drawTicker() {
             tws[i] = tw;
             ths[i] = th;
             tfs[i] = tf;
+            mouseKinds[i] = mouseKind;
+            mousePrefixLens[i] = mousePrefix;
+            mousePrefixWs[i] = prefixW;
+            mousePrefixHs[i] = prefixH;
             totalW += w;
             if(i + 1 < labelCount) {
                 totalW += gap;
@@ -1587,7 +1641,7 @@ static void drawTicker() {
         for(DWORD i = 0; i < labelCount; i++) {
             DWORD vis = (keyLabels[i].reveal < keyLabels[i].length)
                     ? keyLabels[i].reveal : keyLabels[i].length;
-            int mouseKind = keyIconStyle ? tickerMouseKind(keyLabels[i].text, keyLabels[i].length) : 0;
+            int mouseKind = mouseKinds[i];
             if(vis == 0 && mouseKind == 0) {
                 continue;
             }
@@ -1667,7 +1721,26 @@ static void drawTicker() {
             }
 
             if(mouseKind) {
-                drawMouseGlyph(gCanvas, face, mouseKind, r, textCol);
+                if(mousePrefixLens[i] > 0) {
+                    const Font* pf = tickerFontFor(keyLabels[i].text, mousePrefixLens[i]);
+                    REAL glyphW = face.Height * 0.50f;
+                    REAL innerGap = face.Height * 0.08f;
+                    REAL contentW = mousePrefixWs[i] + innerGap + glyphW;
+                    REAL sx = face.X + (face.Width - contentW)/2;
+                    if(sx < face.X + 1) {
+                        sx = face.X + 1;
+                    }
+                    gCanvas->SetClip(face);
+                    gCanvas->DrawString(keyLabels[i].text, (INT)mousePrefixLens[i], pf,
+                            PointF(sx, face.Y + (face.Height - mousePrefixHs[i])/2),
+                            &capText);
+                    RectF glyphRect(sx + mousePrefixWs[i] + innerGap, face.Y,
+                            glyphW, face.Height);
+                    drawMouseGlyph(gCanvas, glyphRect, mouseKind, r, textCol);
+                    gCanvas->ResetClip();
+                } else {
+                    drawMouseGlyph(gCanvas, face, mouseKind, r, textCol);
+                }
             } else {
                 // Clip to the cap so a font/height mismatch can never leak
                 // glyphs outside the keycap.
