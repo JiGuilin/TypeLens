@@ -70,6 +70,13 @@ BOOL mouseCapturing = TRUE;
 BOOL mouseCapturingMod = FALSE;
 BOOL keyAutoRepeat = TRUE;
 BOOL mergeMouseActions = TRUE;
+BOOL trayNumLockIcon = FALSE;
+BOOL trayCapsLockIcon = FALSE;
+// Tracked from the low-level keyboard hook. GetAsyncKeyState's low bit is the
+// "pressed since last poll" flag on modern Windows, not the toggle state, so
+// the hook updates these flags as the physical lock keys are pressed.
+BOOL capsLockOn = FALSE;
+BOOL numLockOn = FALSE;
 int alignment = 1;
 BOOL onlyCommandKeys = FALSE;
 BOOL positioning = FALSE;
@@ -438,14 +445,244 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 }
 
 #define IDI_TRAY       100
+#define IDI_TRAY_NUM   102
+#define IDI_TRAY_CAPS  103
 #define WM_TRAYMSG     101
 #define MENU_CONFIG    32
 #define MENU_EXIT      33
 #define MENU_RESTORE   34
+#define MENU_TRAY_NUM  35
+#define MENU_TRAY_CAPS 36
 // Timer callbacks run on a timer-queue thread, so they only post these
 // messages; all painting/state work then happens on the UI thread.
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
 #define WM_APP_PREVIEW_TICK (WM_APP + 2)
+
+// --- tray lock indicators ------------------------------------------------
+// Optional extra notification icons that mirror the NumLock / CapsLock LED
+// state. They are drawn at the current small-icon size so they stay crisp on
+// high-DPI displays.
+static NOTIFYICONDATA nid; // main app icon
+static HMENU hPopMenu = NULL;
+static NOTIFYICONDATA nidNum, nidCaps;
+static BOOL trayNumAdded = FALSE, trayCapsAdded = FALSE;
+static BOOL lastNumLock = FALSE, lastCapsLock = FALSE;
+static HICON hNumOn = NULL, hNumOff = NULL, hCapsOn = NULL, hCapsOff = NULL;
+static int trayIconPixels = 0;
+
+static HICON createTrayLockIcon(BOOL caps, BOOL on) {
+    int size = GetSystemMetrics(SM_CXSMICON);
+    if(size < 16) {
+        size = 16;
+    }
+    if(size > 48) {
+        size = 48;
+    }
+    Bitmap bmp(size, size, PixelFormat32bppARGB);
+    {
+        Graphics g(&bmp);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(0, 0, 0, 0));
+
+        REAL s = (REAL)size;
+        REAL inset = s * 0.06f;
+        RectF body(inset, inset, s - 2*inset, s - 2*inset);
+        REAL radius = s * 0.18f;
+        REAL d = radius * 2;
+        GraphicsPath path;
+        path.AddArc(body.X, body.Y, d, d, 180, 90);
+        path.AddArc(body.X + body.Width - d, body.Y, d, d, 270, 90);
+        path.AddArc(body.X + body.Width - d, body.Y + body.Height - d, d, d, 0, 90);
+        path.AddArc(body.X, body.Y + body.Height - d, d, d, 90, 90);
+        path.CloseFigure();
+
+        Color bg = on ? Color(255, 34, 139, 74) : Color(255, 70, 74, 82);
+        Color fg = on ? Color(255, 255, 255, 255) : Color(255, 170, 175, 185);
+        Color edge = on ? Color(255, 96, 205, 128) : Color(255, 112, 117, 126);
+        SolidBrush bgBrush(bg);
+        g.FillPath(&bgBrush, &path);
+        Pen edgePen(edge, 1.0f);
+        g.DrawPath(&edgePen, &path);
+
+        SolidBrush fgBrush(fg);
+        if(caps) {
+            Font font(L"Segoe UI", s * 0.68f, FontStyleBold, UnitPixel);
+            StringFormat fmt;
+            fmt.SetAlignment(StringAlignmentCenter);
+            fmt.SetLineAlignment(StringAlignmentCenter);
+            g.DrawString(on ? L"A" : L"a", 1, &font,
+                    RectF(0, -s * 0.04f, s, s), &fmt, &fgBrush);
+        } else {
+            REAL step = s * 0.205f;
+            REAL dot = s * 0.062f;
+            REAL cx = s / 2;
+            REAL cy = s / 2;
+            for(int row = 0; row < 3; row++) {
+                for(int col = 0; col < 3; col++) {
+                    REAL x = cx + (col - 1) * step - dot;
+                    REAL y = cy + (row - 1) * step - dot;
+                    g.FillEllipse(&fgBrush, x, y, 2 * dot, 2 * dot);
+                }
+            }
+        }
+    }
+
+    // Copy the GDI+ bitmap into a top-down 32bpp DIB section so the per-pixel
+    // alpha survives (Bitmap::GetHBITMAP would composite it away).
+    BITMAPV5HEADER bi;
+    ZeroMemory(&bi, sizeof(bi));
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = size;
+    bi.bV5Height = -size;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+    void *bits = NULL;
+    HDC screen = GetDC(NULL);
+    HBITMAP color = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    ReleaseDC(NULL, screen);
+    if(!color || !bits) {
+        return NULL;
+    }
+    BitmapData data;
+    Rect lockRect(0, 0, size, size);
+    if(bmp.LockBits(&lockRect, ImageLockModeRead, PixelFormat32bppARGB, &data) == Ok) {
+        for(int y = 0; y < size; y++) {
+            memcpy((BYTE *)bits + y*size*4,
+                    (BYTE *)data.Scan0 + y*data.Stride, (size_t)size*4);
+        }
+        bmp.UnlockBits(&data);
+    }
+
+    BYTE maskBits[((48 + 15) / 16) * 2 * 48];
+    ZeroMemory(maskBits, sizeof(maskBits));
+    HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits);
+    ICONINFO ii;
+    ZeroMemory(&ii, sizeof(ii));
+    ii.fIcon = TRUE;
+    ii.hbmMask = mask;
+    ii.hbmColor = color;
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(mask);
+    DeleteObject(color);
+    return icon;
+}
+
+static void ensureTrayLockIcons() {
+    int size = GetSystemMetrics(SM_CXSMICON);
+    if(size < 16) {
+        size = 16;
+    }
+    if(size > 48) {
+        size = 48;
+    }
+    if(trayIconPixels == size && hNumOn && hNumOff && hCapsOn && hCapsOff) {
+        return;
+    }
+    if(hNumOn) { DestroyIcon(hNumOn); hNumOn = NULL; }
+    if(hNumOff) { DestroyIcon(hNumOff); hNumOff = NULL; }
+    if(hCapsOn) { DestroyIcon(hCapsOn); hCapsOn = NULL; }
+    if(hCapsOff) { DestroyIcon(hCapsOff); hCapsOff = NULL; }
+    hNumOn = createTrayLockIcon(FALSE, TRUE);
+    hNumOff = createTrayLockIcon(FALSE, FALSE);
+    hCapsOn = createTrayLockIcon(TRUE, TRUE);
+    hCapsOff = createTrayLockIcon(TRUE, FALSE);
+    trayIconPixels = size;
+}
+
+static void syncTrayMenuChecks() {
+    if(!hPopMenu) {
+        return;
+    }
+    CheckMenuItem(hPopMenu, MENU_TRAY_NUM,
+            MF_BYCOMMAND | (trayNumLockIcon ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hPopMenu, MENU_TRAY_CAPS,
+            MF_BYCOMMAND | (trayCapsLockIcon ? MF_CHECKED : MF_UNCHECKED));
+}
+
+static void updateTrayLockIcons(BOOL force) {
+    static BOOL locksInitialized = FALSE;
+    if(!locksInitialized) {
+        capsLockOn = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
+        numLockOn = (GetKeyState(VK_NUMLOCK) & 0x0001) != 0;
+        locksInitialized = TRUE;
+    }
+    BOOL num = numLockOn;
+    BOOL caps = capsLockOn;
+
+    if(trayNumLockIcon || trayCapsLockIcon) {
+        ensureTrayLockIcons();
+    }
+
+    if(trayNumLockIcon) {
+        if(!trayNumAdded || force || num != lastNumLock) {
+            ZeroMemory(&nidNum, sizeof(nidNum));
+            nidNum.cbSize = sizeof(nidNum);
+            nidNum.hWnd = hMainWnd;
+            nidNum.uID = IDI_TRAY_NUM;
+            nidNum.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+            nidNum.uCallbackMessage = WM_TRAYMSG;
+            nidNum.hIcon = num ? hNumOn : hNumOff;
+            if(!nidNum.hIcon) {
+                nidNum.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_ICON1));
+            }
+            wcscpy_s(nidNum.szTip, _countof(nidNum.szTip),
+                    num ? L"小键盘灯：开" : L"小键盘灯：关");
+            BOOL ok = Shell_NotifyIcon(trayNumAdded ? NIM_MODIFY : NIM_ADD, &nidNum);
+            trayNumAdded = ok ? TRUE : FALSE;
+        }
+    } else if(trayNumAdded) {
+        Shell_NotifyIcon(NIM_DELETE, &nidNum);
+        trayNumAdded = FALSE;
+    }
+
+    if(trayCapsLockIcon) {
+        if(!trayCapsAdded || force || caps != lastCapsLock) {
+            ZeroMemory(&nidCaps, sizeof(nidCaps));
+            nidCaps.cbSize = sizeof(nidCaps);
+            nidCaps.hWnd = hMainWnd;
+            nidCaps.uID = IDI_TRAY_CAPS;
+            nidCaps.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+            nidCaps.uCallbackMessage = WM_TRAYMSG;
+            nidCaps.hIcon = caps ? hCapsOn : hCapsOff;
+            if(!nidCaps.hIcon) {
+                nidCaps.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_ICON1));
+            }
+            wcscpy_s(nidCaps.szTip, _countof(nidCaps.szTip),
+                    caps ? L"大写锁定：开" : L"大写锁定：关");
+            BOOL ok = Shell_NotifyIcon(trayCapsAdded ? NIM_MODIFY : NIM_ADD, &nidCaps);
+            trayCapsAdded = ok ? TRUE : FALSE;
+        }
+    } else if(trayCapsAdded) {
+        Shell_NotifyIcon(NIM_DELETE, &nidCaps);
+        trayCapsAdded = FALSE;
+    }
+
+    lastNumLock = num;
+    lastCapsLock = caps;
+    syncTrayMenuChecks();
+}
+
+static void removeTrayLockIcons() {
+    if(trayNumAdded) {
+        Shell_NotifyIcon(NIM_DELETE, &nidNum);
+        trayNumAdded = FALSE;
+    }
+    if(trayCapsAdded) {
+        Shell_NotifyIcon(NIM_DELETE, &nidCaps);
+        trayCapsAdded = FALSE;
+    }
+    if(hNumOn) { DestroyIcon(hNumOn); hNumOn = NULL; }
+    if(hNumOff) { DestroyIcon(hNumOff); hNumOff = NULL; }
+    if(hCapsOn) { DestroyIcon(hCapsOn); hCapsOn = NULL; }
+    if(hCapsOff) { DestroyIcon(hCapsOff); hCapsOff = NULL; }
+    trayIconPixels = 0;
+}
 
 void showText(LPCWSTR text, int behavior);
 
@@ -1982,6 +2219,8 @@ void saveSettings() {
     writeSettingInt(L"visibleModifier", visibleModifier);
     writeSettingInt(L"mouseCapturing", mouseCapturing);
     writeSettingInt(L"mouseCapturingMod", mouseCapturingMod);
+    writeSettingInt(L"trayNumLockIcon", trayNumLockIcon);
+    writeSettingInt(L"trayCapsLockIcon", trayCapsLockIcon);
     writeSettingInt(L"keyAutoRepeat", keyAutoRepeat);
     writeSettingInt(L"mergeMouseActions", mergeMouseActions);
     writeSettingInt(L"alignment", alignment);
@@ -2049,6 +2288,8 @@ void loadSettings() {
     visibleModifier = GetPrivateProfileInt(L"KeyCastOW", L"visibleModifier", 0, iniFile);
     mouseCapturing = GetPrivateProfileInt(L"KeyCastOW", L"mouseCapturing", 1, iniFile);
     mouseCapturingMod = GetPrivateProfileInt(L"KeyCastOW", L"mouseCapturingMod", 0, iniFile);
+    trayNumLockIcon = GetPrivateProfileInt(L"KeyCastOW", L"trayNumLockIcon", 0, iniFile) ? TRUE : FALSE;
+    trayCapsLockIcon = GetPrivateProfileInt(L"KeyCastOW", L"trayCapsLockIcon", 0, iniFile) ? TRUE : FALSE;
     keyAutoRepeat = GetPrivateProfileInt(L"KeyCastOW", L"keyAutoRepeat", 1, iniFile);
     mergeMouseActions = GetPrivateProfileInt(L"KeyCastOW", L"mergeMouseActions", 1, iniFile);
     alignment = 1; // ticker is always right aligned; legacy setting removed
@@ -2115,10 +2356,11 @@ static const int settingsTab1[] = {
     IDC_LABELSPACING_LBL, IDC_LABELSPACING, IDC_CORNERSIZE_LBL, IDC_CORNERSIZE
 };
 static const int settingsTab2[] = {
-    IDC_GRP_BEHAVIOR_KEYBOARD, IDC_GRP_BEHAVIOR_MOUSE,
+    IDC_GRP_BEHAVIOR_KEYBOARD, IDC_GRP_BEHAVIOR_MOUSE, IDC_GRP_TRAY,
     IDC_VISIBLEMODIFIER, IDC_VISIBLESHIFT,
     IDC_ONLYCOMMANDKEYS, IDC_KEYAUTOREPEAT, IDC_MOUSECAPTURING,
-    IDC_MOUSECAPTURINGMOD, IDC_MERGEMOUSEACTIONS, IDC_GRP_HOTKEY,
+    IDC_MOUSECAPTURINGMOD, IDC_MERGEMOUSEACTIONS,
+    IDC_TRAYNUMLOCK, IDC_TRAYCAPSLOCK, IDC_GRP_HOTKEY,
     IDC_LBL_HOTKEY, IDC_TCKEY
 };
 static const int settingsTab3[] = {
@@ -2255,6 +2497,8 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_VISIBLEMODIFIER, visibleModifier ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MOUSECAPTURING, mouseCapturing ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MOUSECAPTURINGMOD, mouseCapturingMod ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_TRAYNUMLOCK, trayNumLockIcon ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_TRAYCAPSLOCK, trayCapsLockIcon ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_KEYAUTOREPEAT, keyAutoRepeat ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MERGEMOUSEACTIONS, mergeMouseActions ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_ONLYCOMMANDKEYS, onlyCommandKeys ? BST_CHECKED : BST_UNCHECKED);
@@ -2636,6 +2880,16 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), en);
                     }
                     return TRUE;
+                case IDC_TRAYNUMLOCK:
+                    trayNumLockIcon = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_TRAYNUMLOCK));
+                    writeSettingInt(L"trayNumLockIcon", trayNumLockIcon);
+                    updateTrayLockIcons(TRUE);
+                    return TRUE;
+                case IDC_TRAYCAPSLOCK:
+                    trayCapsLockIcon = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_TRAYCAPSLOCK));
+                    writeSettingInt(L"trayCapsLockIcon", trayCapsLockIcon);
+                    updateTrayLockIcons(TRUE);
+                    return TRUE;
                 case IDC_SOUNDTEST:
                     {
                         int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
@@ -2674,6 +2928,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                             RegisterHotKey(NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey);
                         }
                         saveSettings();
+                        updateTrayLockIcons(TRUE);
                         showSettingsTab(hwndDlg, 0);
                     }
                     return TRUE;
@@ -2690,6 +2945,8 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     mouseCapturingMod = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MOUSECAPTURINGMOD));
                     keyAutoRepeat = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_KEYAUTOREPEAT));
                     mergeMouseActions = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_MERGEMOUSEACTIONS));
+                    trayNumLockIcon = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_TRAYNUMLOCK));
+                    trayCapsLockIcon = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_TRAYCAPSLOCK));
                     onlyCommandKeys = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_ONLYCOMMANDKEYS));
                     {
                         WORD hk = (WORD)SendDlgItemMessage(hwndDlg, IDC_TCKEY, HKM_GETHOTKEY, 0, 0);
@@ -2761,6 +3018,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     }
                     prepareLabels();
                     saveSettings();
+                    updateTrayLockIcons(TRUE);
                 case IDCANCEL:
                     EndDialog(hwndDlg, wParam);
                     previewTimer.Stop();
@@ -2844,11 +3102,10 @@ static void positionSettingsDialog() {
 
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
-    static HMENU hPopMenu;
-    static NOTIFYICONDATA nid;
 
     switch(message) {
         case WM_APP_TICKER_TICK:
+            updateTrayLockIcons(FALSE);
             startFade();
             break;
         case WM_APP_PREVIEW_TICK:
@@ -2871,6 +3128,10 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 hPopMenu = CreatePopupMenu();
                 AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"设置(&S)..." );
                 AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"恢复默认设置(&R)" );
+                AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
+                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_NUM,  L"显示小键盘灯(&N)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_CAPS, L"显示大小写灯(&C)" );
+                AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
 #ifdef _DEBUG
                 AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"重放(&P)" );
 #endif
@@ -2914,6 +3175,25 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         updateCanvasSize(deskOrigin);
                         createCanvas();
                         prepareLabels();
+                        updateTrayLockIcons(TRUE);
+                        break;
+                    case MENU_TRAY_NUM:
+                        trayNumLockIcon = !trayNumLockIcon;
+                        writeSettingInt(L"trayNumLockIcon", trayNumLockIcon);
+                        updateTrayLockIcons(TRUE);
+                        if(hDlgSettings) {
+                            CheckDlgButton(hDlgSettings, IDC_TRAYNUMLOCK,
+                                    trayNumLockIcon ? BST_CHECKED : BST_UNCHECKED);
+                        }
+                        break;
+                    case MENU_TRAY_CAPS:
+                        trayCapsLockIcon = !trayCapsLockIcon;
+                        writeSettingInt(L"trayCapsLockIcon", trayCapsLockIcon);
+                        updateTrayLockIcons(TRUE);
+                        if(hDlgSettings) {
+                            CheckDlgButton(hDlgSettings, IDC_TRAYCAPSLOCK,
+                                    trayCapsLockIcon ? BST_CHECKED : BST_UNCHECKED);
+                        }
                         break;
 #ifdef _DEBUG
                     case MENU_REPLAY:
@@ -2940,6 +3220,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         break;
 #endif
                     case MENU_EXIT:
+                        removeTrayLockIcons();
                         Shell_NotifyIcon( NIM_DELETE, &nid );
                         ExitProcess(0);
                         break;
@@ -2949,6 +3230,8 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
             }
             break;
         case WM_DESTROY:
+            removeTrayLockIcons();
+            Shell_NotifyIcon( NIM_DELETE, &nid );
             PostQuitMessage(0);
             break;
         case WM_DISPLAYCHANGE:
@@ -2965,6 +3248,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 updateCanvasSize(deskOrigin);
                 createCanvas();
                 prepareLabels();
+                updateTrayLockIcons(TRUE);
             }
             break;
         // hold mouse to move
@@ -3105,6 +3389,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     }
 
     loadSettings();
+    updateTrayLockIcons(TRUE);
     updateCanvasSize(deskOrigin);
     hDlgSettings = CreateDialog(hThisInst, MAKEINTRESOURCE(IDD_DLGSETTINGS), NULL, (DLGPROC)SettingsWndProc);
     MyRegisterClassEx(hThisInst, L"STAMP", DraggableWndProc);

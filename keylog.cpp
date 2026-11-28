@@ -209,6 +209,8 @@ extern BOOL mouseCapturingMod;
 extern BOOL keyAutoRepeat;
 extern BOOL mergeMouseActions;
 extern BOOL onlyCommandKeys;
+extern BOOL capsLockOn;
+extern BOOL numLockOn;
 extern WCHAR comboChars[3];
 extern BOOL positioning;
 extern WCHAR deferredLabel[64];
@@ -377,6 +379,26 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
 
     if(nCode < 0)
         return CallNextHookEx(kbdhook, nCode, wp, lp);
+
+    // Mirror the physical lock LEDs for the optional tray status icons.
+    // Only toggle on the initial key-down edge so auto-repeat cannot flip the
+    // state multiple times while the key is held.
+    static BOOL capsDown = FALSE, numDown = FALSE;
+    if(k.vkCode == VK_CAPITAL) {
+        if(k.flags & LLKHF_UP) {
+            capsDown = FALSE;
+        } else if(!capsDown) {
+            capsLockOn = !capsLockOn;
+            capsDown = TRUE;
+        }
+    } else if(k.vkCode == VK_NUMLOCK) {
+        if(k.flags & LLKHF_UP) {
+            numDown = FALSE;
+        } else if(!numDown) {
+            numLockOn = !numLockOn;
+            numDown = TRUE;
+        }
+    }
 
     static DWORD lastvk = 0;
     UINT spk = visibleShift ? 0xA0 : 0xA2;
