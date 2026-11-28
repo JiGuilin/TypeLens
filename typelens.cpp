@@ -154,6 +154,7 @@ SIZE canvasSize;
 POINT canvasOrigin;
 
 #include "typelens.h"
+#include "typelens_version.h"
 #include "keylog.h"
 
 WCHAR *szWinName = L"TypeLens";
@@ -1947,7 +1948,7 @@ static void startFade() {
 
     for(i = 0; i < labelCount; i++) {
         RectF &rt = keyLabels[i].rect;
-        if(keyLabels[i].time > labelSettings.fadeDuration) {
+        if(keyLabels[i].time > (int)labelSettings.fadeDuration) {
             if(keyLabels[i].fade) {
                 keyLabels[i].time -= SHOWTIMER_INTERVAL;
             }
@@ -2256,7 +2257,7 @@ void prepareLabels() {
     for(DWORD i = 0; i < labelCount; i ++) {
         keyLabels[i].rect.X = (REAL)labelSettings.borderSize;
         keyLabels[i].rect.Y = paddingH + unitH*(i+offset) + labelSpacing + labelSettings.borderSize;
-        if(keyLabels[i].time > labelSettings.lingerTime+labelSettings.fadeDuration) {
+        if(keyLabels[i].time > (int)(labelSettings.lingerTime+labelSettings.fadeDuration)) {
             keyLabels[i].time = labelSettings.lingerTime+labelSettings.fadeDuration;
         }
         if(keyLabels[i].time > 0) {
@@ -4350,7 +4351,7 @@ static HFONT gAboutTitleFont = NULL;
 static HICON gAboutIcon = NULL;
 
 static void getAppVersion(LPWSTR buf, int cch) {
-    wcscpy_s(buf, cch, L"3.0.0");
+    wcscpy_s(buf, cch, L"" TYPELENS_VERSION_STRING);
     WCHAR exe[MAX_PATH];
     if(GetModuleFileNameW(NULL, exe, MAX_PATH) == 0) {
         return;

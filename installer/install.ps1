@@ -43,7 +43,6 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $appName    = 'TypeLens'
-$appVersion = '3.0.0'
 $exeName    = 'typelens.exe'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -59,6 +58,12 @@ $sourceExe = Join-Path $SourceDir $exeName
 if (-not (Test-Path -LiteralPath $sourceExe)) {
     throw "找不到 $exeName（$sourceExe）。请先运行 build.bat 编译。"
 }
+
+# 版本号来自程序资源（typelens_version.h），不再写死在脚本里
+$versionInfo = (Get-Item -LiteralPath $sourceExe).VersionInfo
+$appVersion = $versionInfo.ProductVersion
+if (-not $appVersion) { $appVersion = $versionInfo.FileVersion }
+if (-not $appVersion) { throw "$exeName 缺少版本信息，无法确定版本号。" }
 
 function Write-Step {
     param([string]$Text)

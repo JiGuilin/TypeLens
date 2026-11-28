@@ -19,6 +19,7 @@
     <ClInclude Include="resource.h" />
     <ClInclude Include="stats.h" />
     <ClInclude Include="typelens.h" />
+    <ClInclude Include="typelens_version.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="typelens.rc" />

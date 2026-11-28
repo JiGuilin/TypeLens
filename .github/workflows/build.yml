@@ -59,6 +59,7 @@ jobs:
             Release/typelens.exe
             Release/sound/**
             README.md
+            LICENSE
 
       - name: Upload setup
         uses: actions/upload-artifact@v4

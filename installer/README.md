@@ -30,7 +30,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 
 安装内容：
 
-* 复制 `typelens.exe` 与 `sound` 音效包到安装目录
+* 复制 `typelens.exe`、`sound` 音效包与 `LICENSE` 到安装目录
 * 开始菜单 `TypeLens` 文件夹：`TypeLens` 快捷方式 + `卸载 TypeLens`
 * “设置 → 应用 → 已安装的应用”中的 TypeLens 条目
 * 生成 `uninstall.ps1`（卸载程序）

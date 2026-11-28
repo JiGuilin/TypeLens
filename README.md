@@ -120,4 +120,4 @@
 
 基于 Brook Hong 的 [KeyCastOW](https://github.com/brookhong/KeyCastOW)（MIT License，Copyright (c) 2014 Brook Hong）。
 
-TypeLens 保留原作者的版权声明；再分发时请一并保留本说明与许可信息。音效素材随 sound 目录分发，条件见各音效包内的说明文件。
+TypeLens 保留原作者的版权声明；再分发时请一并保留本说明与许可信息。完整许可文本见 [LICENSE](LICENSE)。音效素材随 sound 目录分发，条件见各音效包内的说明文件。

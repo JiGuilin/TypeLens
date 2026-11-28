@@ -29,17 +29,10 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
-            throw "Tag '$tag' must look like v3.0.0"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)($|-)') {
+            throw "Tag '$tag' must look like v3.0.0 or v3.0.0-beta"
           }
-          $version = $tag.Substring(1)
-          $iss = Get-Content "installer\typelens.iss" -Raw
-          if ($iss -notmatch '#define\s+MyAppVersion\s+"([^"]+)"') {
-            throw "MyAppVersion not found in installer\typelens.iss"
-          }
-          if ($Matches[1] -ne $version) {
-            throw "Tag says $version but installer\typelens.iss says $($Matches[1])"
-          }
+          $version = $Matches[1]
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Build (Release)
@@ -54,7 +47,7 @@ jobs:
           if ($info.ProductName -ne "TypeLens") {
             throw "Unexpected ProductName: $($info.ProductName)"
           }
-          if ($info.FileVersion -notlike "$expected.*") {
+          if ($info.FileVersion -ne $expected -and $info.FileVersion -notlike "$expected.*") {
             throw "typelens.exe FileVersion $($info.FileVersion) does not match tag v$expected"
           }
           "typelens.exe $($info.FileVersion) matches v$expected"
@@ -86,7 +79,7 @@ jobs:
           }
           $zip = "Release\TypeLens-Portable-$version.zip"
           Remove-Item $zip -ErrorAction SilentlyContinue
-          Compress-Archive -Path "Release\typelens.exe", "Release\sound" -DestinationPath $zip
+          Compress-Archive -Path "Release\typelens.exe", "Release\sound", "LICENSE" -DestinationPath $zip
           Get-ChildItem $setup, $zip | ForEach-Object {
             "{0}  {1:N1} KB" -f $_.Name, ($_.Length / 1KB)
           }

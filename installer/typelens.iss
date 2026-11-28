@@ -9,7 +9,9 @@
 ; ============================================================
 
 #define MyAppName "TypeLens"
-#define MyAppVersion "3.0.0"
+; 版本号不再写死：从已编译的 typelens.exe 读取（来源是 typelens_version.h），
+; 只需要改那一处。
+#define MyAppVersion GetStringFileInfo("..\Release\typelens.exe", "FileVersion")
 #define MyAppPublisher "TypeLens"
 #define MyAppExeName "typelens.exe"
 #define MyAppId "{{A7C1F2D4-5B8E-4F3A-9C21-6D0E4B7A8F13}"
@@ -39,11 +41,11 @@ CloseApplications=yes
 RestartApplications=no
 ; 不设 AppMutex：安装/卸载前由下面的 PrepareToInstall 直接结束正在运行的实例，
 ; 避免用户在程序运行时双击安装包被“程序正在运行”拦住。
-VersionInfoVersion=3.0.0.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany=TypeLens
 VersionInfoDescription=TypeLens Setup
 VersionInfoProductName=TypeLens
-VersionInfoProductVersion=3.0.0
+VersionInfoProductVersion={#MyAppVersion}
 VersionInfoCopyright=Copyright (C) 2014 Brook Hong; TypeLens 2026
 
 [Languages]
@@ -109,6 +111,7 @@ Name: "autostart"; Description: "{cm:AutoStartApp}"; GroupDescription: "{cm:Star
 [Files]
 Source: "..\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Release\sound\*"; DestDir: "{app}\sound"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "Enhanced Keystroke Visualizer for Windows"

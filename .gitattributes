@@ -1,0 +1,30 @@
+# 统一换行：仓库内部存 LF，检出时按下面的规则转换。
+* text=auto
+
+# Windows 构建脚本与工程文件在检出时保持 CRLF
+*.bat      text eol=crlf
+*.cmd      text eol=crlf
+*.ps1      text eol=crlf
+*.iss      text eol=crlf
+*.vcxproj  text eol=crlf
+*.sln      text eol=crlf
+
+# UTF-16 编码的资源文件，不能做任何换行转换
+*.rc        binary
+resource.h  binary
+
+# 文档与配置保持 LF
+*.md           text eol=lf
+*.yml          text eol=lf
+.gitattributes text eol=lf
+.gitignore     text eol=lf
+
+# 二进制资源
+*.ico  binary
+*.png  binary
+*.wav  binary
+*.mp3  binary
+*.ogg  binary
+*.exe  binary
+*.dll  binary
+*.dat  binary

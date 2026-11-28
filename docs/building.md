@@ -77,9 +77,12 @@ git push origin v3.0.0
 
 ## 版本号
 
-发布新版本时需要同步修改：
+版本号只有一个来源：**`typelens_version.h`**。
 
-* `typelens.rc` 中 VERSIONINFO 的 FileVersion / ProductVersion
-* `installer/typelens.iss` 顶部的 `MyAppVersion` 与 `VersionInfoVersion`
-* `installer/install.ps1` 中的 `$appVersion`
-* 安装包输出名（`OutputBaseFilename`）随版本号变化
+* 修改其中的 `TYPELENS_VERSION_MAJOR` / `MINOR` / `PATCH` 与 `TYPELENS_VERSION_STRING`
+* `typelens.rc` 通过 `#include "typelens_version.h"` 生成 VERSIONINFO，编译出的 exe 带版本资源
+* `installer/typelens.iss` 不再写死版本，安装包版本与文件名都从 `typelens.exe` 读取
+* `installer/install.ps1` 同样从 `typelens.exe` 读取版本，用于注册表显示名
+* 发布时 tag 必须与 exe 版本一致，`release` 工作流会校验并直接失败
+
+发版时别忘在 `docs/release-notes/` 下加对应的 `<tag>.md`。
