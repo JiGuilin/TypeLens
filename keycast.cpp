@@ -70,6 +70,9 @@ BOOL mouseCapturing = TRUE;
 BOOL mouseCapturingMod = FALSE;
 BOOL keyAutoRepeat = TRUE;
 BOOL mergeMouseActions = TRUE;
+// The hotkey only disables key display; the low-level keyboard hook stays
+// installed so the tray lock indicators can keep tracking Caps/Num Lock.
+BOOL captureEnabled = TRUE;
 BOOL trayNumLockIcon = FALSE;
 BOOL trayCapsLockIcon = FALSE;
 // Tracked from the low-level keyboard hook. GetAsyncKeyState's low bit is the
@@ -453,6 +456,7 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 #define MENU_RESTORE   34
 #define MENU_TRAY_NUM  35
 #define MENU_TRAY_CAPS 36
+#define MENU_OSK       37
 // Timer callbacks run on a timer-queue thread, so they only post these
 // messages; all painting/state work then happens on the UI thread.
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
@@ -682,6 +686,29 @@ static void removeTrayLockIcons() {
     if(hCapsOn) { DestroyIcon(hCapsOn); hCapsOn = NULL; }
     if(hCapsOff) { DestroyIcon(hCapsOff); hCapsOff = NULL; }
     trayIconPixels = 0;
+}
+
+// Launches the classic Windows On-Screen Keyboard. A 32-bit process must use
+// Sysnative on 64-bit Windows; otherwise WOW64 redirects System32 to SysWOW64,
+// where osk.exe does not exist.
+static void openOnScreenKeyboard() {
+    WCHAR winDir[MAX_PATH];
+    if(!GetWindowsDirectoryW(winDir, MAX_PATH)) {
+        return;
+    }
+    BOOL wow64 = FALSE;
+    IsWow64Process(GetCurrentProcess(), &wow64);
+    WCHAR path[MAX_PATH];
+    swprintf_s(path, MAX_PATH,
+            wow64 ? L"%s\\Sysnative\\osk.exe" : L"%s\\System32\\osk.exe", winDir);
+    if(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        swprintf_s(path, MAX_PATH, L"%s\\System32\\osk.exe", winDir);
+    }
+    if(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        ShellExecuteW(NULL, L"open", L"osk.exe", NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+    ShellExecuteW(NULL, L"open", path, NULL, NULL, SW_SHOWNORMAL);
 }
 
 void showText(LPCWSTR text, int behavior);
@@ -3132,6 +3159,8 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_NUM,  L"显示小键盘灯(&N)" );
                 AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_CAPS, L"显示大小写灯(&C)" );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
+                AppendMenu( hPopMenu, MF_STRING, MENU_OSK, L"打开屏幕键盘(&K)" );
+                AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
 #ifdef _DEBUG
                 AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"重放(&P)" );
 #endif
@@ -3194,6 +3223,9 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                             CheckDlgButton(hDlgSettings, IDC_TRAYCAPSLOCK,
                                     trayCapsLockIcon ? BST_CHECKED : BST_UNCHECKED);
                         }
+                        break;
+                    case MENU_OSK:
+                        openOnScreenKeyboard();
                         break;
 #ifdef _DEBUG
                     case MENU_REPLAY:
@@ -3420,16 +3452,22 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     while( GetMessage(&msg, NULL, 0, 0) )    {
         if (msg.message == WM_HOTKEY) {
-            if(kbdhook) {
+            if(captureEnabled) {
                 showText(L"\u263b - KeyCastOW 已关闭", 1);
-                UnhookWindowsHookEx(kbdhook);
-                kbdhook = NULL;
-                UnhookWindowsHookEx(moshook);
-                moshook = NULL;
+                captureEnabled = FALSE;
+                if(moshook) {
+                    UnhookWindowsHookEx(moshook);
+                    moshook = NULL;
+                }
             } else {
                 showText(L"\u263b - KeyCastOW 已开启", 1);
-                kbdhook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, hInstance, NULL);
-                moshook = SetWindowsHookEx(WH_MOUSE_LL, LLMouseProc, hThisInst, 0);
+                captureEnabled = TRUE;
+                if(!kbdhook) {
+                    kbdhook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, hInstance, NULL);
+                }
+                if(!moshook) {
+                    moshook = SetWindowsHookEx(WH_MOUSE_LL, LLMouseProc, hThisInst, 0);
+                }
             }
         } else {
             TranslateMessage(&msg);

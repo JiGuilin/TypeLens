@@ -209,6 +209,7 @@ extern BOOL mouseCapturingMod;
 extern BOOL keyAutoRepeat;
 extern BOOL mergeMouseActions;
 extern BOOL onlyCommandKeys;
+extern BOOL captureEnabled;
 extern BOOL capsLockOn;
 extern BOOL numLockOn;
 extern WCHAR comboChars[3];
@@ -400,7 +401,16 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
         }
     }
 
+    // While the hotkey switch is off, keep the hook alive only to mirror the
+    // lock LEDs; all key display/processing is bypassed.
     static DWORD lastvk = 0;
+    if(!captureEnabled) {
+        lastvk = 0;
+        modifierkey[0] = L'\0';
+        modifierUsed = FALSE;
+        return CallNextHookEx(kbdhook, nCode, wp, lp);
+    }
+
     UINT spk = visibleShift ? 0xA0 : 0xA2;
     GUITHREADINFO Gti;
     ::ZeroMemory ( &Gti,sizeof(GUITHREADINFO));
