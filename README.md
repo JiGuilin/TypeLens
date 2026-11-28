@@ -66,10 +66,9 @@
 
 ## 安装
 
-**安装包**：运行 TypeLens-Setup-3.0.0.exe，按提示完成安装。默认安装到
-%LOCALAPPDATA%\Programs\TypeLens，不需要管理员权限。
+**安装包**：在 [Releases](https://github.com/JiGuilin/TypeLens/releases/latest) 下载安装程序，运行后按提示完成安装。默认安装到 %LOCALAPPDATA%\Programs\TypeLens，不需要管理员权限。
 
-**便携版**：把 typelens.exe 和 sound 文件夹放在同一目录，双击运行。
+**便携版**：在 Releases 下载便携版压缩包，解压后直接运行 typelens.exe。
 
 ## 使用
 

@@ -1,0 +1,119 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows / MSVC
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+            throw "Tag '$tag' must look like v3.0.0"
+          }
+          $version = $tag.Substring(1)
+          $iss = Get-Content "installer\typelens.iss" -Raw
+          if ($iss -notmatch '#define\s+MyAppVersion\s+"([^"]+)"') {
+            throw "MyAppVersion not found in installer\typelens.iss"
+          }
+          if ($Matches[1] -ne $version) {
+            throw "Tag says $version but installer\typelens.iss says $($Matches[1])"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build (Release)
+        shell: cmd
+        run: build.bat
+
+      - name: Verify executable version
+        shell: pwsh
+        run: |
+          $expected = "${{ steps.version.outputs.version }}"
+          $info = (Get-Item "Release\typelens.exe").VersionInfo
+          if ($info.ProductName -ne "TypeLens") {
+            throw "Unexpected ProductName: $($info.ProductName)"
+          }
+          if ($info.FileVersion -notlike "$expected.*") {
+            throw "typelens.exe FileVersion $($info.FileVersion) does not match tag v$expected"
+          }
+          "typelens.exe $($info.FileVersion) matches v$expected"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $paths = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
+          )
+          if (-not ($paths | Where-Object { Test-Path $_ })) {
+            throw "ISCC.exe not found after installing Inno Setup"
+          }
+
+      - name: Build installer
+        shell: cmd
+        run: installer\build-installer.bat
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $setup = "Release\TypeLens-Setup-$version.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Expected installer $setup was not produced"
+          }
+          $zip = "Release\TypeLens-Portable-$version.zip"
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path "Release\typelens.exe", "Release\sound" -DestinationPath $zip
+          Get-ChildItem $setup, $zip | ForEach-Object {
+            "{0}  {1:N1} KB" -f $_.Name, ($_.Length / 1KB)
+          }
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = "${{ steps.version.outputs.version }}"
+          $ghArgs = @(
+            "release", "create", $tag,
+            "--title", "TypeLens $version",
+            "--verify-tag"
+          )
+          $notes = "docs\release-notes\$tag.md"
+          if (Test-Path $notes) {
+            $ghArgs += @("--notes-file", $notes)
+          } else {
+            $ghArgs += "--generate-notes"
+          }
+          if ($tag -match '-') {
+            $ghArgs += "--prerelease"
+          }
+          $ghArgs += @(
+            "Release\TypeLens-Setup-$version.exe",
+            "Release\TypeLens-Portable-$version.zip"
+          )
+          gh @ghArgs

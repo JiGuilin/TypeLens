@@ -57,6 +57,24 @@ msbuild typelens.vcxproj /p:Configuration=Release /p:Platform=Win32
 build-installer.bat "C:\Program Files\Inno Setup 7\ISCC.exe"
 ```
 
+## 发布
+
+打 tag 即自动发布（GitHub Actions 的 `release` 工作流）：
+
+```
+git tag -a v3.0.0 -m "TypeLens 3.0.0"
+git push origin v3.0.0
+```
+
+工作流会：
+
+1. 校验 tag 与 `installer/typelens.iss` 的 `MyAppVersion`、`typelens.exe` 的 FileVersion 一致
+2. 构建 Release 与安装包
+3. 打包便携版 zip（`typelens.exe` + `sound`）
+4. 创建 GitHub Release，上传 setup 与 zip
+
+发布说明优先使用 `docs/release-notes/<tag>.md`，不存在时由 GitHub 自动生成。tag 带 `-`（如 `v3.1.0-beta`）时自动标记为预发布。
+
 ## 版本号
 
 发布新版本时需要同步修改：
