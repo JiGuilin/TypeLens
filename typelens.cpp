@@ -14,9 +14,11 @@
 #include <mmsystem.h>
 #include <shellapi.h>
 #include <psapi.h>
+#include <winver.h>
 #pragma comment(lib, "DbgHelp.lib")
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "psapi.lib")
+#pragma comment(lib, "version.lib")
 
 #include <gdiplus.h>
 using namespace Gdiplus;
@@ -483,6 +485,7 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 #define MENU_AUTOSTART 39
 #define MENU_STATS     40
 #define MENU_SHOWKEYS  41
+#define MENU_ABOUT     42
 // Timer callbacks run on a timer-queue thread, so they only post these
 // messages; all painting/state work then happens on the UI thread.
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
@@ -3016,12 +3019,35 @@ static void previewLabel() {
     ReleaseDC(hPreview, hdc);
 }
 
+// Give the settings/statistics/about dialogs the app icon in their title bar.
+static void setDialogIcon(HWND hwndDlg) {
+    static HICON iconBig = NULL;
+    static HICON iconSmall = NULL;
+    if(!iconBig) {
+        iconBig = (HICON)LoadImageW(hInstance, MAKEINTRESOURCE(IDI_ICON1),
+                IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                LR_DEFAULTCOLOR);
+    }
+    if(!iconSmall) {
+        iconSmall = (HICON)LoadImageW(hInstance, MAKEINTRESOURCE(IDI_ICON1),
+                IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR);
+    }
+    if(iconBig) {
+        SendMessage(hwndDlg, WM_SETICON, ICON_BIG, (LPARAM)iconBig);
+    }
+    if(iconSmall) {
+        SendMessage(hwndDlg, WM_SETICON, ICON_SMALL, (LPARAM)iconSmall);
+    }
+}
+
 BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
     {
         case WM_INITDIALOG:
             {
+                setDialogIcon(hwndDlg);
                 renderSettingsData(hwndDlg);
                 initSettingsTabs(hwndDlg);
                 positionPagePanel(hwndDlg);
@@ -4196,6 +4222,7 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
         case WM_INITDIALOG:
             {
                 hDlgStats = hwndDlg;
+                setDialogIcon(hwndDlg);
                 HWND hRange = GetDlgItem(hwndDlg, IDC_STATS_RANGE);
                 ComboBox_AddString(hRange, L"今日");
                 ComboBox_AddString(hRange, L"本周");
@@ -4318,6 +4345,102 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
     return FALSE;
 }
 
+// --- about dialog ----------------------------------------------------------
+static HFONT gAboutTitleFont = NULL;
+static HICON gAboutIcon = NULL;
+
+static void getAppVersion(LPWSTR buf, int cch) {
+    wcscpy_s(buf, cch, L"3.0.0");
+    WCHAR exe[MAX_PATH];
+    if(GetModuleFileNameW(NULL, exe, MAX_PATH) == 0) {
+        return;
+    }
+    DWORD size = GetFileVersionInfoSizeW(exe, NULL);
+    if(size == 0) {
+        return;
+    }
+    std::vector<BYTE> data(size);
+    if(!GetFileVersionInfoW(exe, 0, size, &data[0])) {
+        return;
+    }
+    VS_FIXEDFILEINFO *vi = NULL;
+    UINT len = 0;
+    if(VerQueryValueW(&data[0], L"\\", (LPVOID *)&vi, &len) && vi) {
+        swprintf_s(buf, cch, L"%u.%u.%u",
+                HIWORD(vi->dwFileVersionMS), LOWORD(vi->dwFileVersionMS),
+                HIWORD(vi->dwFileVersionLS));
+    }
+}
+
+static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch(msg) {
+        case WM_INITDIALOG:
+            {
+                setDialogIcon(hwndDlg);
+                HICON icon = (HICON)LoadImageW(hInstance, MAKEINTRESOURCE(IDI_ICON1),
+                        IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+                if(icon) {
+                    gAboutIcon = icon;
+                    SendDlgItemMessage(hwndDlg, IDC_ABOUT_ICON, STM_SETICON,
+                            (WPARAM)icon, 0);
+                }
+                HFONT base = (HFONT)SendMessage(hwndDlg, WM_GETFONT, 0, 0);
+                LOGFONT lf;
+                ZeroMemory(&lf, sizeof(lf));
+                if(base && GetObjectW(base, sizeof(lf), &lf)) {
+                    lf.lfHeight = (LONG)(lf.lfHeight * 1.6);
+                    lf.lfWeight = FW_BOLD;
+                    gAboutTitleFont = CreateFontIndirectW(&lf);
+                    if(gAboutTitleFont) {
+                        SendDlgItemMessage(hwndDlg, IDC_ABOUT_TITLE, WM_SETFONT,
+                                (WPARAM)gAboutTitleFont, TRUE);
+                    }
+                }
+                WCHAR version[64], text[128];
+                getAppVersion(version, 64);
+                swprintf_s(text, L"版本 %s", version);
+                SetDlgItemText(hwndDlg, IDC_ABOUT_VERSION, text);
+
+                RECT rt;
+                GetWindowRect(hwndDlg, &rt);
+                int w = rt.right - rt.left;
+                int h = rt.bottom - rt.top;
+                int x = desktopRect.left
+                        + ((desktopRect.right - desktopRect.left) - w) / 2;
+                int y = desktopRect.top
+                        + ((desktopRect.bottom - desktopRect.top) - h) / 2;
+                SetWindowPos(hwndDlg, NULL, x, y, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            return TRUE;
+        case WM_COMMAND:
+            if(LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL) {
+                EndDialog(hwndDlg, LOWORD(wParam));
+                return TRUE;
+            }
+            break;
+        case WM_CLOSE:
+            EndDialog(hwndDlg, IDCANCEL);
+            return TRUE;
+        case WM_DESTROY:
+            if(gAboutTitleFont) {
+                DeleteObject(gAboutTitleFont);
+                gAboutTitleFont = NULL;
+            }
+            if(gAboutIcon) {
+                DestroyIcon(gAboutIcon);
+                gAboutIcon = NULL;
+            }
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void showAboutDialog() {
+    DialogBoxW(hInstance, MAKEINTRESOURCE(IDD_DLGABOUT), hMainWnd,
+            (DLGPROC)AboutWndProc);
+}
+
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
 
@@ -4361,6 +4484,8 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
                 AppendMenu( hPopMenu, MF_STRING, MENU_OSK, L"打开屏幕键盘(&K)" );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
+                AppendMenu( hPopMenu, MF_STRING, MENU_ABOUT, L"关于(&A)..." );
+                AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
 #ifdef _DEBUG
                 AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"重放(&P)" );
 #endif
@@ -4395,6 +4520,9 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         break;
                     case MENU_STATS:
                         showStatsDialog();
+                        break;
+                    case MENU_ABOUT:
+                        showAboutDialog();
                         break;
                     case MENU_SHOWKEYS:
                         setDisplayEnabled(!displayEnabled);
