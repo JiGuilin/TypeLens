@@ -16,6 +16,7 @@ resource.h  binary
 # 文档与配置保持 LF
 *.md           text eol=lf
 *.yml          text eol=lf
+*.yaml         text eol=lf
 .gitattributes text eol=lf
 .gitignore     text eol=lf
 
