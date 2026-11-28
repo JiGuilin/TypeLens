@@ -6,6 +6,7 @@
 #include <Windows.h>
 
 #include "keylog.h"
+#include "stats.h"
 
 struct Key {
     int val;
@@ -209,7 +210,7 @@ extern BOOL mouseCapturingMod;
 extern BOOL keyAutoRepeat;
 extern BOOL mergeMouseActions;
 extern BOOL onlyCommandKeys;
-extern BOOL captureEnabled;
+extern BOOL displayEnabled;
 extern BOOL capsLockOn;
 extern BOOL numLockOn;
 extern WCHAR comboChars[3];
@@ -401,15 +402,12 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
         }
     }
 
-    // While the hotkey switch is off, keep the hook alive only to mirror the
-    // lock LEDs; all key display/processing is bypassed.
+    statsOnKey(k.vkCode, (k.flags & LLKHF_UP) ? TRUE : FALSE,
+            (k.flags & LLKHF_INJECTED) ? TRUE : FALSE);
+
+    // The display switch only gates the on-screen labels (showText). The rest
+    // of this pipeline still runs so key sounds keep playing while hidden.
     static DWORD lastvk = 0;
-    if(!captureEnabled) {
-        lastvk = 0;
-        modifierkey[0] = L'\0';
-        modifierUsed = FALSE;
-        return CallNextHookEx(kbdhook, nCode, wp, lp);
-    }
 
     UINT spk = visibleShift ? 0xA0 : 0xA2;
     GUITHREADINFO Gti;
@@ -434,7 +432,7 @@ LRESULT CALLBACK LLKeyboardProc(int nCode, WPARAM wp, LPARAM lp)
             modifierUsed = FALSE;
         }
     } else if(wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {
-        if(!keyAutoRepeat && lastvk == k.vkCode) {
+        if(displayEnabled && !keyAutoRepeat && lastvk == k.vkCode) {
             fadeLastLabel(FALSE);
             return TRUE;
         }
@@ -504,6 +502,12 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
     static DWORD mouseButtonDown = 0;
     static DWORD lastClick = 0;
     BOOL holdButton = FALSE;
+    if(nCode == HC_ACTION && !positioning && idx > 0) {
+        MSLLHOOKSTRUCT* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
+        if(!(ms->flags & LLMHF_INJECTED)) {
+            statsOnMouse((int)idx);
+        }
+    }
     if(positioning) {
         MSLLHOOKSTRUCT* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
         positionOrigin(idx, ms->pt);

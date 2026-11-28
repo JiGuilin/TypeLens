@@ -9,15 +9,25 @@
 #include <windowsx.h>
 #include <Commctrl.h>
 #include <stdio.h>
+#include <string.h>
 #include <DbgHelp.h>
 #include <mmsystem.h>
+#include <shellapi.h>
+#include <psapi.h>
 #pragma comment(lib, "DbgHelp.lib")
 #pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "psapi.lib")
 
 #include <gdiplus.h>
 using namespace Gdiplus;
 
+#include <vector>
+#include <algorithm>
+#include <map>
+#include <string>
+
 #include "resource.h"
+#include "stats.h"
 #include "timer.h"
 CTimer showTimer;
 CTimer previewTimer;
@@ -72,7 +82,7 @@ BOOL keyAutoRepeat = TRUE;
 BOOL mergeMouseActions = TRUE;
 // The hotkey only disables key display; the low-level keyboard hook stays
 // installed so the tray lock indicators can keep tracking Caps/Num Lock.
-BOOL captureEnabled = TRUE;
+BOOL displayEnabled = TRUE;
 BOOL trayNumLockIcon = FALSE;
 BOOL trayCapsLockIcon = FALSE;
 BOOL autoStartEnabled = FALSE;
@@ -147,7 +157,10 @@ POINT canvasOrigin;
 WCHAR *szWinName = L"KeyCastOW";
 HWND hMainWnd;
 HWND hDlgSettings;
+HWND hDlgStats;
 RECT settingsDlgRect;
+static void showStatsDialog();
+static void refreshStatsWindow();
 HWND hWndStamp;
 HINSTANCE hInstance;
 Graphics * gCanvas = NULL;
@@ -468,6 +481,8 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 #define MENU_OSK       37
 #define MENU_SOUNDMUTE 38
 #define MENU_AUTOSTART 39
+#define MENU_STATS     40
+#define MENU_SHOWKEYS  41
 // Timer callbacks run on a timer-queue thread, so they only post these
 // messages; all painting/state work then happens on the UI thread.
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
@@ -623,6 +638,8 @@ static void syncTrayMenuChecks() {
             MF_BYCOMMAND | (soundMuted ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hPopMenu, MENU_AUTOSTART,
             MF_BYCOMMAND | (autoStartEnabled ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hPopMenu, MENU_SHOWKEYS,
+            MF_BYCOMMAND | (displayEnabled ? MF_CHECKED : MF_UNCHECKED));
 }
 
 #define KEYCASTOW_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -2057,6 +2074,10 @@ static void tickerShowText(LPCWSTR text, size_t newLen, int behavior) {
  * behavior 2: replace last label with text
  */
 void showText(LPCWSTR text, int behavior = 0) {
+    if(!displayEnabled) {
+        // Display is hidden: keep processing/sound, but draw nothing.
+        return;
+    }
     SetWindowPos(hMainWnd,HWND_TOPMOST,0,0,0,0,SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE);
     size_t newLen = wcslen(text);
 
@@ -2412,6 +2433,9 @@ void saveSettings() {
     WritePrivateProfileString(L"KeyCastOW", L"soundTheme", soundThemeName, iniFile);
     writeSettingInt(L"mouseSoundEnabled", mouseSoundEnabled);
     WritePrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", mouseSoundThemeName, iniFile);
+    writeSettingInt(L"statsEnabled", statsGetEnabled());
+    writeSettingInt(L"statsByApp", statsGetByApp());
+    writeSettingInt(L"displayEnabled", displayEnabled);
     writeSettingInt(L"onlyCommandKeys", onlyCommandKeys);
     writeSettingInt(L"draggableLabel", draggableLabel);
     if (draggableLabel) {
@@ -2423,6 +2447,23 @@ void saveSettings() {
     writeSettingInt(L"tcKey", tcKey);
     WritePrivateProfileString(L"KeyCastOW", L"branding", branding, iniFile);
     WritePrivateProfileString(L"KeyCastOW", L"comboChars", comboChars, iniFile);
+}
+// Toggles only the on-screen key display. Sound and statistics keep working,
+// and the state is persisted so a restart keeps the last choice.
+static void setDisplayEnabled(BOOL enabled) {
+    if(enabled) {
+        displayEnabled = TRUE;
+        showText(L"\u263b - 按键显示已开启", 1);
+    } else {
+        showText(L"\u263b - 按键显示已关闭", 1);
+        displayEnabled = FALSE;
+    }
+    writeSettingInt(L"displayEnabled", displayEnabled);
+    syncTrayMenuChecks();
+    if(hDlgSettings && IsWindow(hDlgSettings)) {
+        CheckDlgButton(hDlgSettings, IDC_SHOWKEYS,
+                displayEnabled ? BST_CHECKED : BST_UNCHECKED);
+    }
 }
 void fixDeskOrigin() {
     if(deskOrigin.x > desktopRect.right || deskOrigin.x < desktopRect.left + labelSettings.borderSize) {
@@ -2498,6 +2539,9 @@ void loadSettings() {
     GetPrivateProfileString(L"KeyCastOW", L"soundTheme", L"typewriter", soundThemeName, 64, iniFile);
     mouseSoundEnabled = GetPrivateProfileInt(L"KeyCastOW", L"mouseSoundEnabled", 0, iniFile);
     GetPrivateProfileString(L"KeyCastOW", L"mouseSoundTheme", L"typewriter", mouseSoundThemeName, 64, iniFile);
+    statsSetEnabled(GetPrivateProfileInt(L"KeyCastOW", L"statsEnabled", 1, iniFile) ? TRUE : FALSE);
+    statsSetByApp(GetPrivateProfileInt(L"KeyCastOW", L"statsByApp", 1, iniFile) ? TRUE : FALSE);
+    displayEnabled = GetPrivateProfileInt(L"KeyCastOW", L"displayEnabled", 1, iniFile) ? TRUE : FALSE;
     onlyCommandKeys = GetPrivateProfileInt(L"KeyCastOW", L"onlyCommandKeys", 0, iniFile);
     draggableLabel = FALSE; // the ticker is click-through now
     SetWindowLong(hMainWnd, GWL_EXSTYLE, GetWindowLong(hMainWnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
@@ -2539,13 +2583,17 @@ static const int settingsTab2[] = {
     IDC_ONLYCOMMANDKEYS, IDC_KEYAUTOREPEAT, IDC_MOUSECAPTURING,
     IDC_MOUSECAPTURINGMOD, IDC_MERGEMOUSEACTIONS,
     IDC_TRAYNUMLOCK, IDC_TRAYCAPSLOCK, IDC_GRP_HOTKEY,
-    IDC_LBL_HOTKEY, IDC_TCKEY, IDC_AUTOSTART
+    IDC_LBL_HOTKEY, IDC_TCKEY, IDC_AUTOSTART, IDC_SHOWKEYS
 };
 static const int settingsTab3[] = {
     IDC_GRP_SOUND, IDC_SOUNDENABLED, IDC_LBL_SOUND_THEME, IDC_SOUNDTHEME,
     IDC_SOUNDTEST, IDC_GRP_MOUSE_SOUND, IDC_MOUSESOUNDENABLED,
     IDC_LBL_MOUSE_SOUND_THEME, IDC_MOUSESOUNDTHEME, IDC_MOUSESOUNDTEST,
     IDC_SOUNDMUTE
+};
+static const int settingsTab4[] = {
+    IDC_GRP_STATS, IDC_STATSENABLED, IDC_STATSByAPP, IDC_STATSOPEN,
+    IDC_STATSCLEAR, IDC_LBL_STATS_INFO
 };
 
 static void showControlArray(HWND hwndDlg, const int* ids, int count, BOOL show) {
@@ -2573,6 +2621,8 @@ static void initSettingsTabs(HWND hwndDlg) {
     TabCtrl_InsertItem(hTab, 2, &tie);
     tie.pszText = L"音效";
     TabCtrl_InsertItem(hTab, 3, &tie);
+    tie.pszText = L"统计";
+    TabCtrl_InsertItem(hTab, 4, &tie);
     SendMessage(hTab, WM_SETFONT, (WPARAM)SendMessage(hwndDlg, WM_GETFONT, 0, 0), TRUE);
 }
 
@@ -2581,7 +2631,7 @@ static void showSettingsTab(HWND hwndDlg, int tab) {
     if(!hTab) {
         return;
     }
-    if(tab < 0 || tab > 3) {
+    if(tab < 0 || tab > 4) {
         tab = 0;
     }
     TabCtrl_SetCurSel(hTab, tab);
@@ -2589,6 +2639,7 @@ static void showSettingsTab(HWND hwndDlg, int tab) {
     showControlArray(hwndDlg, settingsTab1, _countof(settingsTab1), tab == 1);
     showControlArray(hwndDlg, settingsTab2, _countof(settingsTab2), tab == 2);
     showControlArray(hwndDlg, settingsTab3, _countof(settingsTab3), tab == 3);
+    showControlArray(hwndDlg, settingsTab4, _countof(settingsTab4), tab == 4);
     InvalidateRect(hwndDlg, NULL, TRUE);
 }
 
@@ -2707,6 +2758,19 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_SOUNDENABLED, soundEnabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_MOUSESOUNDENABLED, mouseSoundEnabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hwndDlg, IDC_SOUNDMUTE, soundMuted ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_STATSENABLED, statsGetEnabled() ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_STATSByAPP, statsGetByApp() ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(hwndDlg, IDC_SHOWKEYS, displayEnabled ? BST_CHECKED : BST_UNCHECKED);
+    {
+        WCHAR info[512];
+        LPCWSTR path = statsDataPath();
+        if(path && path[0]) {
+            swprintf_s(info, L"数据文件：%s", path);
+        } else {
+            wcscpy_s(info, L"数据文件不可写，统计数据只在本次运行中保留。");
+        }
+        SetDlgItemText(hwndDlg, IDC_LBL_STATS_INFO, info);
+    }
     refreshSoundThemeCombo(hwndDlg);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTHEME), soundEnabled);
     EnableWindow(GetDlgItem(hwndDlg, IDC_SOUNDTEST), soundEnabled && !soundMuted);
@@ -2949,7 +3013,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 GetWindowRect(hwndDlg, &settingsDlgRect);
                 CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
                 CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
-                CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置开关捕获快捷键（例如 Alt + B）。");
+                CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置显示开关快捷键（例如 Alt + B）。");
                 CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"拖动滑块设置 5-100，表示输入条占屏幕可用宽度的百分比。");
                 CreateToolTip(hwndDlg, IDC_KEYCAPFONT, L"勾选后键帽文字使用「选择字体」里的字体、粗细和「文字颜色」；不勾选则保持键盘印字效果。");
                 CreateToolTip(hwndDlg, IDC_KEYCAP3D, L"为键帽添加立体浮雕效果。立体键帽样式已内置立体效果，因此该开关会自动勾选并禁用。");
@@ -3087,6 +3151,16 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                 case IDC_SOUNDMUTE:
                     setSoundMuted(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SOUNDMUTE));
                     return TRUE;
+                case IDC_STATSOPEN:
+                    showStatsDialog();
+                    return TRUE;
+                case IDC_STATSCLEAR:
+                    if(MessageBox(hwndDlg, L"确定清空所有统计数据吗？此操作不可恢复。",
+                            L"KeyCastOW 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        statsClear();
+                        refreshStatsWindow();
+                    }
+                    return TRUE;
                 case IDC_SOUNDTEST:
                     {
                         int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_SOUNDTHEME));
@@ -3164,7 +3238,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                             tcModifiers = mods;
                             tcKey = hkVk;
                             if(!RegisterHotKey(NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-                                MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
+                                MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
                             }
                         } else {
                             tcModifiers = 0;
@@ -3213,14 +3287,22 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                             wcscpy_s(mouseSoundThemeName, soundThemeList[sel]);
                         }
                     }
+                    statsSetEnabled(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATSENABLED));
+                    statsSetByApp(BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATSByAPP));
+                    displayEnabled = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_SHOWKEYS));
                     prepareLabels();
                     saveSettings();
                     updateTrayLockIcons(TRUE);
                 case IDCANCEL:
-                    EndDialog(hwndDlg, wParam);
+                    ShowWindow(hwndDlg, SW_HIDE);
                     previewTimer.Stop();
                     return TRUE;
             }
+            break;
+        case WM_CLOSE:
+            ShowWindow(hwndDlg, SW_HIDE);
+            previewTimer.Stop();
+            return TRUE;
     }
     return FALSE;
 }
@@ -3298,6 +3380,10 @@ static void positionSettingsDialog() {
 }
 
 static void showSettingsDialog() {
+    if(!hDlgSettings || !IsWindow(hDlgSettings)) {
+        hDlgSettings = CreateDialog(hInstance, MAKEINTRESOURCE(IDD_DLGSETTINGS),
+                NULL, (DLGPROC)SettingsWndProc);
+    }
     if(!hDlgSettings) {
         return;
     }
@@ -3313,12 +3399,850 @@ static void showSettingsDialog() {
     previewTimer.Start(PREVIEWTIMER_INTERVAL);
 }
 
+// --- statistics window ----------------------------------------------------
+static StatsSnapshot gStatsSnap;
+static BOOL gStatsSnapValid = FALSE;
+
+struct HeatKey {
+    UINT vk;
+    const WCHAR *label;
+    float x, y, w, h;
+};
+
+static const HeatKey gHeatKeys[] = {
+    // function row
+    {VK_ESCAPE, L"Esc", 0, 0, 1, 1},
+    {VK_F1, L"F1", 2, 0, 1, 1}, {VK_F2, L"F2", 3, 0, 1, 1},
+    {VK_F3, L"F3", 4, 0, 1, 1}, {VK_F4, L"F4", 5, 0, 1, 1},
+    {VK_F5, L"F5", 6.5f, 0, 1, 1}, {VK_F6, L"F6", 7.5f, 0, 1, 1},
+    {VK_F7, L"F7", 8.5f, 0, 1, 1}, {VK_F8, L"F8", 9.5f, 0, 1, 1},
+    {VK_F9, L"F9", 11, 0, 1, 1}, {VK_F10, L"F10", 12, 0, 1, 1},
+    {VK_F11, L"F11", 13, 0, 1, 1}, {VK_F12, L"F12", 14, 0, 1, 1},
+    {VK_SNAPSHOT, L"Prt", 15.5f, 0, 1, 1},
+    {VK_SCROLL, L"Scr", 16.5f, 0, 1, 1},
+    {VK_PAUSE, L"Pse", 17.5f, 0, 1, 1},
+    {VK_NUMLOCK, L"Num", 19, 0, 1, 1},
+    {VK_DIVIDE, L"/", 20, 0, 1, 1},
+    {VK_MULTIPLY, L"*", 21, 0, 1, 1},
+    {VK_SUBTRACT, L"-", 22, 0, 1, 1},
+
+    // number row
+    {VK_OEM_3, L"`", 0, 1, 1, 1},
+    {'1', L"1", 1, 1, 1, 1}, {'2', L"2", 2, 1, 1, 1},
+    {'3', L"3", 3, 1, 1, 1}, {'4', L"4", 4, 1, 1, 1},
+    {'5', L"5", 5, 1, 1, 1}, {'6', L"6", 6, 1, 1, 1},
+    {'7', L"7", 7, 1, 1, 1}, {'8', L"8", 8, 1, 1, 1},
+    {'9', L"9", 9, 1, 1, 1}, {'0', L"0", 10, 1, 1, 1},
+    {VK_OEM_MINUS, L"-", 11, 1, 1, 1},
+    {VK_OEM_PLUS, L"=", 12, 1, 1, 1},
+    {VK_BACK, L"Bksp", 13, 1, 2, 1},
+    {VK_INSERT, L"Ins", 15.5f, 1, 1, 1},
+    {VK_HOME, L"Hm", 16.5f, 1, 1, 1},
+    {VK_PRIOR, L"PU", 17.5f, 1, 1, 1},
+    {VK_NUMPAD7, L"7", 19, 1, 1, 1},
+    {VK_NUMPAD8, L"8", 20, 1, 1, 1},
+    {VK_NUMPAD9, L"9", 21, 1, 1, 1},
+    {VK_ADD, L"+", 22, 1, 1, 2},
+
+    // top letter row
+    {VK_TAB, L"Tab", 0, 2, 1.5f, 1},
+    {'Q', L"Q", 1.5f, 2, 1, 1}, {'W', L"W", 2.5f, 2, 1, 1},
+    {'E', L"E", 3.5f, 2, 1, 1}, {'R', L"R", 4.5f, 2, 1, 1},
+    {'T', L"T", 5.5f, 2, 1, 1}, {'Y', L"Y", 6.5f, 2, 1, 1},
+    {'U', L"U", 7.5f, 2, 1, 1}, {'I', L"I", 8.5f, 2, 1, 1},
+    {'O', L"O", 9.5f, 2, 1, 1}, {'P', L"P", 10.5f, 2, 1, 1},
+    {VK_OEM_4, L"[", 11.5f, 2, 1, 1},
+    {VK_OEM_6, L"]", 12.5f, 2, 1, 1},
+    {VK_OEM_5, L"\\", 13.5f, 2, 1.5f, 1},
+    {VK_DELETE, L"Del", 15.5f, 2, 1, 1},
+    {VK_END, L"End", 16.5f, 2, 1, 1},
+    {VK_NEXT, L"PD", 17.5f, 2, 1, 1},
+    {VK_NUMPAD4, L"4", 19, 2, 1, 1},
+    {VK_NUMPAD5, L"5", 20, 2, 1, 1},
+    {VK_NUMPAD6, L"6", 21, 2, 1, 1},
+
+    // home row
+    {VK_CAPITAL, L"Caps", 0, 3, 1.75f, 1},
+    {'A', L"A", 1.75f, 3, 1, 1}, {'S', L"S", 2.75f, 3, 1, 1},
+    {'D', L"D", 3.75f, 3, 1, 1}, {'F', L"F", 4.75f, 3, 1, 1},
+    {'G', L"G", 5.75f, 3, 1, 1}, {'H', L"H", 6.75f, 3, 1, 1},
+    {'J', L"J", 7.75f, 3, 1, 1}, {'K', L"K", 8.75f, 3, 1, 1},
+    {'L', L"L", 9.75f, 3, 1, 1},
+    {VK_OEM_1, L";", 10.75f, 3, 1, 1},
+    {VK_OEM_7, L"'", 11.75f, 3, 1, 1},
+    {VK_RETURN, L"Enter", 12.75f, 3, 2.25f, 1},
+    {VK_NUMPAD1, L"1", 19, 3, 1, 1},
+    {VK_NUMPAD2, L"2", 20, 3, 1, 1},
+    {VK_NUMPAD3, L"3", 21, 3, 1, 1},
+    {VK_RETURN, L"Ent", 22, 3, 1, 2},
+
+    // bottom letter row
+    {VK_LSHIFT, L"Shift", 0, 4, 2.25f, 1},
+    {'Z', L"Z", 2.25f, 4, 1, 1}, {'X', L"X", 3.25f, 4, 1, 1},
+    {'C', L"C", 4.25f, 4, 1, 1}, {'V', L"V", 5.25f, 4, 1, 1},
+    {'B', L"B", 6.25f, 4, 1, 1}, {'N', L"N", 7.25f, 4, 1, 1},
+    {'M', L"M", 8.25f, 4, 1, 1},
+    {VK_OEM_COMMA, L",", 9.25f, 4, 1, 1},
+    {VK_OEM_PERIOD, L".", 10.25f, 4, 1, 1},
+    {VK_OEM_2, L"/", 11.25f, 4, 1, 1},
+    {VK_RSHIFT, L"Shift", 12.25f, 4, 2.75f, 1},
+    {VK_UP, L"↑", 16.5f, 4, 1, 1},
+    {VK_NUMPAD0, L"0", 19, 4, 2, 1},
+    {VK_DECIMAL, L".", 21, 4, 1, 1},
+
+    // space row
+    {VK_LCONTROL, L"Ctrl", 0, 5, 1.25f, 1},
+    {VK_LWIN, L"Win", 1.25f, 5, 1.25f, 1},
+    {VK_LMENU, L"Alt", 2.5f, 5, 1.25f, 1},
+    {VK_SPACE, L"Space", 3.75f, 5, 6.25f, 1},
+    {VK_RMENU, L"Alt", 10, 5, 1.25f, 1},
+    {VK_RWIN, L"Win", 11.25f, 5, 1.25f, 1},
+    {VK_APPS, L"Menu", 12.5f, 5, 1.25f, 1},
+    {VK_RCONTROL, L"Ctrl", 13.75f, 5, 1.25f, 1},
+    {VK_LEFT, L"←", 15.5f, 5, 1, 1},
+    {VK_DOWN, L"↓", 16.5f, 5, 1, 1},
+    {VK_RIGHT, L"→", 17.5f, 5, 1, 1}
+};
+
+static DWORD heatCount(const StatsSnapshot &s, UINT vk) {
+    DWORD count = s.keyCounts[vk & 0xFF];
+    if(vk == VK_LSHIFT) {
+        count += s.keyCounts[VK_SHIFT];
+    } else if(vk == VK_LCONTROL) {
+        count += s.keyCounts[VK_CONTROL];
+    } else if(vk == VK_LMENU) {
+        count += s.keyCounts[VK_MENU];
+    }
+    return count;
+}
+
+static void formatDuration(DWORD ms, LPWSTR buf, int cch) {
+    DWORD sec = ms / 1000;
+    if(sec >= 3600) {
+        swprintf_s(buf, cch, L"%uh %um", sec / 3600, (sec % 3600) / 60);
+    } else if(sec >= 60) {
+        swprintf_s(buf, cch, L"%um %us", sec / 60, sec % 60);
+    } else {
+        swprintf_s(buf, cch, L"%us", sec);
+    }
+}
+
+static double statsWpm(DWORD keys, DWORD activeMs) {
+    if(activeMs < 1000 || keys == 0) {
+        return 0.0;
+    }
+    return (keys / 5.0) / (activeMs / 60000.0);
+}
+
+// --- stats list views ------------------------------------------------------
+static void setKeyListHeader(BOOL comboMode) {
+    HWND h = GetDlgItem(hDlgStats, IDC_STATS_TOPKEYS);
+    if(!h) {
+        return;
+    }
+    LVCOLUMN col;
+    ZeroMemory(&col, sizeof(col));
+    col.mask = LVCF_TEXT;
+    col.pszText = comboMode ? L"快捷键" : L"按键";
+    ListView_SetColumn(h, 0, &col);
+}
+
+static void insertStatsItem(HWND h, int item, LPCWSTR text) {
+    LVITEM lvi;
+    ZeroMemory(&lvi, sizeof(lvi));
+    lvi.mask = LVIF_TEXT;
+    lvi.iItem = item;
+    lvi.pszText = (LPWSTR)text;
+    ListView_InsertItem(h, &lvi);
+}
+
+// --- app icons ------------------------------------------------------------
+static HIMAGELIST gAppIconList = NULL;
+static int gAppGenericIcon = -1;
+static std::map<std::wstring, int> gAppIconCache;   // exe path -> image index
+static std::map<std::wstring, std::wstring> gAppPathMap; // base name -> path
+static std::map<std::wstring, std::wstring> gAppRegPath; // base name -> App Paths value
+static DWORD gAppPathTick = 0;
+
+static int genericAppIcon() {
+    if(gAppGenericIcon >= 0 || !gAppIconList) {
+        return gAppGenericIcon;
+    }
+    SHFILEINFOW sfi;
+    ZeroMemory(&sfi, sizeof(sfi));
+    if(SHGetFileInfoW(L"file.exe", FILE_ATTRIBUTE_NORMAL, &sfi, sizeof(sfi),
+            SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)
+            && sfi.hIcon) {
+        gAppGenericIcon = ImageList_AddIcon(gAppIconList, sfi.hIcon);
+        DestroyIcon(sfi.hIcon);
+    }
+    return gAppGenericIcon;
+}
+
+static int appIconIndex(LPCWSTR path) {
+    if(!gAppIconList) {
+        return -1;
+    }
+    if(!path || !path[0]) {
+        return genericAppIcon();
+    }
+    std::map<std::wstring, int>::iterator it = gAppIconCache.find(path);
+    if(it != gAppIconCache.end()) {
+        return it->second;
+    }
+    SHFILEINFOW sfi;
+    ZeroMemory(&sfi, sizeof(sfi));
+    int index = -1;
+    if(SHGetFileInfoW(path, 0, &sfi, sizeof(sfi),
+            SHGFI_ICON | SHGFI_SMALLICON) && sfi.hIcon) {
+        index = ImageList_AddIcon(gAppIconList, sfi.hIcon);
+        DestroyIcon(sfi.hIcon);
+    }
+    if(index < 0) {
+        index = genericAppIcon();
+    } else {
+        gAppIconCache[path] = index;
+    }
+    return index;
+}
+
+// Maps running processes' base names to their exe paths so the app list can
+// show real icons without storing paths in the statistics file. Apps that are
+// not running fall back to the generic executable icon.
+static void refreshAppPathMap() {
+    gAppPathMap.clear();
+    DWORD pids[1024];
+    DWORD needed = 0;
+    if(EnumProcesses(pids, sizeof(pids), &needed)) {
+        int count = (int)(needed / sizeof(DWORD));
+        if(count > (int)(sizeof(pids) / sizeof(pids[0]))) {
+            count = (int)(sizeof(pids) / sizeof(pids[0]));
+        }
+        for(int i = 0; i < count; i++) {
+            if(pids[i] == 0) {
+                continue;
+            }
+            HANDLE p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+                    FALSE, pids[i]);
+            if(!p) {
+                continue;
+            }
+            WCHAR path[MAX_PATH];
+            if(GetModuleFileNameExW(p, NULL, path, MAX_PATH) > 0) {
+                const WCHAR* base = wcsrchr(path, L'\\');
+                base = base ? base + 1 : path;
+                std::wstring key(base);
+                if(gAppPathMap.find(key) == gAppPathMap.end()) {
+                    gAppPathMap[key] = path;
+                }
+            }
+            CloseHandle(p);
+        }
+    }
+    gAppPathTick = GetTickCount();
+}
+
+// Fallback for apps that are not running: Windows keeps an App Paths entry for
+// many installed programs, which gives us a current exe path (and its icon)
+// without persisting any path in the statistics file.
+static void appPathFromRegistry(LPCWSTR name, std::wstring &out) {
+    out.clear();
+    std::map<std::wstring, std::wstring>::iterator it = gAppRegPath.find(name);
+    if(it != gAppRegPath.end()) {
+        out = it->second;
+        return;
+    }
+    WCHAR sub[512];
+    swprintf_s(sub, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%s", name);
+    WCHAR value[MAX_PATH] = L"";
+    HKEY roots[2] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+    for(int r = 0; r < 2 && !value[0]; r++) {
+        HKEY hk;
+        if(RegOpenKeyExW(roots[r], sub, 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) {
+            continue;
+        }
+        DWORD cb = sizeof(value);
+        DWORD type = 0;
+        if(RegQueryValueExW(hk, NULL, NULL, &type, (LPBYTE)value, &cb) == ERROR_SUCCESS
+                && type == REG_SZ) {
+            value[MAX_PATH - 1] = L'\0';
+            WCHAR* v = value;
+            while(*v == L' ' || *v == L'"') {
+                v++;
+            }
+            size_t len = wcslen(v);
+            while(len > 0 && (v[len - 1] == L' ' || v[len - 1] == L'"')) {
+                v[--len] = L'\0';
+            }
+            if(len > 0) {
+                memmove(value, v, (len + 1) * sizeof(WCHAR));
+            } else {
+                value[0] = L'\0';
+            }
+        }
+        RegCloseKey(hk);
+    }
+    gAppRegPath[std::wstring(name)] = value;
+    out = value;
+}
+
+static void insertAppItem(HWND h, int item, LPCWSTR name, LPCWSTR path) {
+    LVITEM lvi;
+    ZeroMemory(&lvi, sizeof(lvi));
+    lvi.mask = LVIF_TEXT;
+    lvi.iItem = item;
+    lvi.pszText = (LPWSTR)name;
+    int icon = appIconIndex(path);
+    if(icon >= 0) {
+        lvi.mask |= LVIF_IMAGE;
+        lvi.iImage = icon;
+    }
+    ListView_InsertItem(h, &lvi);
+}
+
+static void setStatsSubItem(HWND h, int item, int sub, unsigned value) {
+    WCHAR buf[32];
+    swprintf_s(buf, L"%u", value);
+    ListView_SetItemText(h, item, sub, buf);
+}
+
+static void setupStatsLists(HWND hwndDlg) {
+    HWND hKeys = GetDlgItem(hwndDlg, IDC_STATS_TOPKEYS);
+    HWND hApps = GetDlgItem(hwndDlg, IDC_STATS_APPS);
+    if(!hKeys || !hApps) {
+        return;
+    }
+    HFONT font = (HFONT)SendMessage(hwndDlg, WM_GETFONT, 0, 0);
+    if(font) {
+        SendMessage(hKeys, WM_SETFONT, (WPARAM)font, TRUE);
+        SendMessage(hApps, WM_SETFONT, (WPARAM)font, TRUE);
+    }
+    ListView_SetExtendedListViewStyle(hKeys,
+            LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    ListView_SetExtendedListViewStyle(hApps,
+            LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+
+    if(!gAppIconList) {
+        int cx = GetSystemMetrics(SM_CXSMICON);
+        int cy = GetSystemMetrics(SM_CYSMICON);
+        if(cx <= 0) {
+            cx = 16;
+        }
+        if(cy <= 0) {
+            cy = 16;
+        }
+        gAppIconList = ImageList_Create(cx, cy, ILC_COLOR32 | ILC_MASK, 0, 16);
+        if(gAppIconList) {
+            ListView_SetImageList(hApps, gAppIconList, LVSIL_SMALL);
+        }
+    }
+
+    RECT rc;
+    ZeroMemory(&rc, sizeof(rc));
+    int usable = 220;
+    if(GetClientRect(hKeys, &rc)) {
+        usable = rc.right - rc.left - GetSystemMetrics(SM_CXVSCROLL);
+    }
+    if(usable < 80) {
+        usable = 80;
+    }
+
+    LVCOLUMN col;
+    ZeroMemory(&col, sizeof(col));
+    col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+    int keyName = usable * 72 / 100;
+    col.fmt = LVCFMT_LEFT;
+    col.cx = keyName;
+    col.pszText = L"按键";
+    ListView_InsertColumn(hKeys, 0, &col);
+    col.fmt = LVCFMT_RIGHT;
+    col.cx = usable - keyName;
+    col.pszText = L"次数";
+    ListView_InsertColumn(hKeys, 1, &col);
+
+    ZeroMemory(&rc, sizeof(rc));
+    usable = 420;
+    if(GetClientRect(hApps, &rc)) {
+        usable = rc.right - rc.left - GetSystemMetrics(SM_CXVSCROLL);
+    }
+    if(usable < 160) {
+        usable = 160;
+    }
+    int appName = usable * 46 / 100;
+    int appKeys = usable * 12 / 100;
+    int appMouse = usable * 12 / 100;
+    int appWheel = usable * 11 / 100;
+    int appActive = usable - appName - appKeys - appMouse - appWheel;
+
+    static const WCHAR *appTitles[] = {
+        L"应用", L"按键", L"点击", L"滚轮", L"活跃"
+    };
+    int appWidths[5] = {
+        appName, appKeys, appMouse, appWheel, appActive
+    };
+    for(int i = 0; i < 5; i++) {
+        col.fmt = (i == 0) ? LVCFMT_LEFT : LVCFMT_RIGHT;
+        col.cx = appWidths[i];
+        col.pszText = (LPWSTR)appTitles[i];
+        ListView_InsertColumn(hApps, i, &col);
+    }
+}
+
+static void refreshStatsWindow() {
+    if(!hDlgStats || !IsWindowVisible(hDlgStats)) {
+        return;
+    }
+    int range = ComboBox_GetCurSel(GetDlgItem(hDlgStats, IDC_STATS_RANGE));
+    if(range < 0 || range > STATS_RANGE_ALL) {
+        range = STATS_RANGE_TODAY;
+    }
+    statsSnapshot(range, &gStatsSnap);
+    gStatsSnapValid = TRUE;
+
+    WCHAR active[64], summary[512];
+    formatDuration(gStatsSnap.activeMs, active, 64);
+    swprintf_s(summary, L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d%s",
+            gStatsSnap.keys, gStatsSnap.mouse, gStatsSnap.wheel, active,
+            statsWpm(gStatsSnap.keys, gStatsSnap.activeMs), gStatsSnap.appCount,
+            statsGetEnabled() ? L"" : L"   [统计已暂停]");
+    WCHAR current[512] = L"";
+    if(GetDlgItemText(hDlgStats, IDC_STATS_SUMMARY, current, 512) == 0
+            || wcscmp(current, summary) != 0) {
+        SetDlgItemText(hDlgStats, IDC_STATS_SUMMARY, summary);
+    }
+
+    WCHAR rangeText[64], hoursLabel[160], currentHours[160] = L"";
+    statsRangeLabel(range, rangeText, 64);
+    swprintf_s(hoursLabel, L"每小时按键   %s", rangeText);
+    if(GetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, currentHours, 160) == 0
+            || wcscmp(currentHours, hoursLabel) != 0) {
+        SetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, hoursLabel);
+    }
+
+    // Rebuilding the lists every tick would reset their scroll position, so
+    // only touch them when the numbers actually changed.
+    static DWORD lastSig = 0;
+    static BOOL lastSigValid = FALSE;
+    BOOL showAll = (BST_CHECKED == IsDlgButtonChecked(hDlgStats, IDC_STATS_ALLKEYS));
+    BOOL comboMode = (BST_CHECKED == IsDlgButtonChecked(hDlgStats, IDC_STATS_COMBO));
+    DWORD sig = (DWORD)range * 7919u + gStatsSnap.keys * 31u
+            + gStatsSnap.mouse * 131u + gStatsSnap.wheel * 17u
+            + gStatsSnap.appCount + (showAll ? 1u : 0u) * 3u
+            + (comboMode ? 1u : 0u) * 11u;
+    BOOL rebuild = !lastSigValid || sig != lastSig;
+    lastSig = sig;
+    lastSigValid = TRUE;
+
+    if(rebuild) {
+        HWND hKeys = GetDlgItem(hDlgStats, IDC_STATS_TOPKEYS);
+        HWND hApps = GetDlgItem(hDlgStats, IDC_STATS_APPS);
+        setKeyListHeader(comboMode);
+
+        int keyTop = (int)ListView_GetTopIndex(hKeys);
+        int appTop = (int)ListView_GetTopIndex(hApps);
+        if(keyTop < 0) {
+            keyTop = 0;
+        }
+        if(appTop < 0) {
+            appTop = 0;
+        }
+
+        SendMessage(hKeys, WM_SETREDRAW, FALSE, 0);
+        SendMessage(hApps, WM_SETREDRAW, FALSE, 0);
+        ListView_DeleteAllItems(hKeys);
+        ListView_DeleteAllItems(hApps);
+
+        int limit = showAll ? 256 : 10;
+        int item = 0;
+        if(comboMode) {
+            for(int i = 0; i < gStatsSnap.comboCount && item < limit; i++, item++) {
+                insertStatsItem(hKeys, item, gStatsSnap.combos[i].combo);
+                setStatsSubItem(hKeys, item, 1, gStatsSnap.combos[i].count);
+            }
+        } else {
+            std::vector<std::pair<DWORD, DWORD> > keyList;
+            for(UINT vk = 0; vk < 256; vk++) {
+                if(gStatsSnap.keyCounts[vk]) {
+                    keyList.push_back(std::make_pair(gStatsSnap.keyCounts[vk], vk));
+                }
+            }
+            std::sort(keyList.begin(), keyList.end());
+            for(int i = (int)keyList.size() - 1; i >= 0 && item < limit; i--, item++) {
+                WCHAR name[64];
+                statsKeyName(keyList[i].second, name, 64);
+                insertStatsItem(hKeys, item, name);
+                setStatsSubItem(hKeys, item, 1, keyList[i].first);
+            }
+        }
+
+        if(GetTickCount() - gAppPathTick > 10000) {
+            refreshAppPathMap();
+        }
+        for(int i = 0; i < gStatsSnap.appCount; i++) {
+            std::wstring path;
+            std::map<std::wstring, std::wstring>::iterator pi =
+                    gAppPathMap.find(gStatsSnap.apps[i].name);
+            if(pi != gAppPathMap.end()) {
+                path = pi->second;
+            } else {
+                appPathFromRegistry(gStatsSnap.apps[i].name, path);
+            }
+            insertAppItem(hApps, i, gStatsSnap.apps[i].name, path.c_str());
+            setStatsSubItem(hApps, i, 1, gStatsSnap.apps[i].keys);
+            setStatsSubItem(hApps, i, 2, gStatsSnap.apps[i].mouse);
+            setStatsSubItem(hApps, i, 3, gStatsSnap.apps[i].wheel);
+            WCHAR dur[32];
+            formatDuration(gStatsSnap.apps[i].activeMs, dur, 32);
+            ListView_SetItemText(hApps, i, 4, dur);
+        }
+
+        SendMessage(hKeys, WM_SETREDRAW, TRUE, 0);
+        SendMessage(hApps, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(hKeys, NULL, FALSE);
+        InvalidateRect(hApps, NULL, FALSE);
+        if(keyTop > 0 && keyTop < ListView_GetItemCount(hKeys)) {
+            ListView_EnsureVisible(hKeys, keyTop, FALSE);
+        }
+        if(appTop > 0 && appTop < ListView_GetItemCount(hApps)) {
+            ListView_EnsureVisible(hApps, appTop, FALSE);
+        }
+
+        // Only repaint the charts when the numbers changed; repainting them
+        // every timer tick made the heatmap visibly flicker.
+        InvalidateRect(GetDlgItem(hDlgStats, IDC_STATS_HOURS), NULL, FALSE);
+        InvalidateRect(GetDlgItem(hDlgStats, IDC_STATS_HEATMAP), NULL, FALSE);
+    }
+}
+
+static void drawStatsHours(LPDRAWITEMSTRUCT di) {
+    int w = di->rcItem.right - di->rcItem.left;
+    int h = di->rcItem.bottom - di->rcItem.top;
+    if(w <= 0 || h <= 0) {
+        return;
+    }
+    // Draw into an off-screen bitmap first so the control never shows a
+    // half-painted frame (which looks like flicker).
+    HDC memDC = CreateCompatibleDC(di->hDC);
+    HBITMAP memBmp = CreateCompatibleBitmap(di->hDC, w, h);
+    if(!memDC || !memBmp) {
+        if(memBmp) {
+            DeleteObject(memBmp);
+        }
+        if(memDC) {
+            DeleteDC(memDC);
+        }
+        return;
+    }
+    HGDIOBJ oldBmp = SelectObject(memDC, memBmp);
+    {
+        Graphics g(memDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(255, 250, 250, 250));
+
+        DWORD maxCount = 0;
+        if(gStatsSnapValid) {
+            for(int i = 0; i < 24; i++) {
+                if(gStatsSnap.hours[i] > maxCount) {
+                    maxCount = gStatsSnap.hours[i];
+                }
+            }
+        }
+        Font labelFont(L"Segoe UI", 7.5f, FontStyleRegular, UnitPixel);
+        StringFormat center;
+        center.SetAlignment(StringAlignmentCenter);
+        SolidBrush textBrush(Color(255, 80, 80, 80));
+        if(maxCount == 0) {
+            g.DrawString(L"暂无数据", 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
+                    &center, &textBrush);
+        } else {
+            REAL left = 22, right = 8, top = 18, bottom = 18;
+            REAL chartW = w - left - right;
+            REAL chartH = h - top - bottom;
+            REAL barW = chartW / 24.0f;
+            SolidBrush barBrush(Color(255, 70, 140, 220));
+            Font valueFont(L"Segoe UI", 7.5f, FontStyleRegular, UnitPixel);
+            SolidBrush valueBrush(Color(255, 55, 55, 55));
+            for(int i = 0; i < 24; i++) {
+                DWORD count = gStatsSnap.hours[i];
+                REAL bh = chartH * (REAL)count / (REAL)maxCount;
+                if(count && bh < 1) {
+                    bh = 1;
+                }
+                REAL barTop = top + chartH - bh;
+                RectF bar(left + i * barW + 1, barTop, barW - 2, bh);
+                if(bh > 0) {
+                    g.FillRectangle(&barBrush, bar);
+                }
+                if(count > 0) {
+                    WCHAR value[16];
+                    swprintf_s(value, L"%u", count);
+                    g.DrawString(value, (INT)wcslen(value), &valueFont,
+                            RectF(left + i * barW, barTop - 11, barW, 11),
+                            &center, &valueBrush);
+                }
+            }
+            for(int i = 0; i < 24; i += 3) {
+                WCHAR label[8];
+                swprintf_s(label, L"%d时", i);
+                g.DrawString(label, (INT)wcslen(label), &labelFont,
+                        RectF(left + i * barW, top + chartH + 2, barW, bottom - 2),
+                        &center, &textBrush);
+            }
+            g.DrawString(L"23时", 3, &labelFont,
+                    RectF(left + 23 * barW, top + chartH + 2, barW, bottom - 2),
+                    &center, &textBrush);
+        }
+    }
+    BitBlt(di->hDC, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDC);
+}
+
+static void drawStatsHeatmap(LPDRAWITEMSTRUCT di) {
+    int w = di->rcItem.right - di->rcItem.left;
+    int h = di->rcItem.bottom - di->rcItem.top;
+    if(w <= 0 || h <= 0) {
+        return;
+    }
+    HDC memDC = CreateCompatibleDC(di->hDC);
+    HBITMAP memBmp = CreateCompatibleBitmap(di->hDC, w, h);
+    if(!memDC || !memBmp) {
+        if(memBmp) {
+            DeleteObject(memBmp);
+        }
+        if(memDC) {
+            DeleteDC(memDC);
+        }
+        return;
+    }
+    HGDIOBJ oldBmp = SelectObject(memDC, memBmp);
+    {
+        Graphics g(memDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(255, 250, 250, 250));
+
+        DWORD maxCount = 0;
+        if(gStatsSnapValid) {
+            for(size_t i = 0; i < _countof(gHeatKeys); i++) {
+                DWORD c = heatCount(gStatsSnap, gHeatKeys[i].vk);
+                if(c > maxCount) {
+                    maxCount = c;
+                }
+            }
+        }
+        REAL unit = (w - 20) / 23.0f;
+        REAL byHeight = (h - 20) / 6.0f;
+        if(byHeight < unit) {
+            unit = byHeight;
+        }
+        if(unit < 8) {
+            unit = 8;
+        }
+        REAL ox = (w - 23 * unit) / 2;
+        REAL oy = (h - 6 * unit) / 2;
+        REAL labelSize = unit * 0.30f;
+        if(labelSize < 5.5f) {
+            labelSize = 5.5f;
+        }
+        Font labelFont(L"Segoe UI", labelSize, FontStyleRegular, UnitPixel);
+        StringFormat center;
+        center.SetAlignment(StringAlignmentCenter);
+        center.SetLineAlignment(StringAlignmentCenter);
+        SolidBrush textBrush(Color(255, 255, 255, 255));
+        Pen borderPen(Color(255, 185, 185, 185), 1.0f);
+
+        if(gStatsSnapValid) {
+            for(size_t i = 0; i < _countof(gHeatKeys); i++) {
+                const HeatKey &k = gHeatKeys[i];
+                DWORD count = heatCount(gStatsSnap, k.vk);
+                REAL t = maxCount ? (REAL)count / (REAL)maxCount : 0;
+                int rr = 70 + (int)((230 - 70) * t);
+                int gg = 80 + (int)((90 - 80) * t);
+                int bb = 95 + (int)((60 - 95) * t);
+                RectF r(ox + k.x * unit + 1, oy + k.y * unit + 1,
+                        k.w * unit - 2, k.h * unit - 2);
+                if(r.Width < 2 || r.Height < 2) {
+                    continue;
+                }
+                SolidBrush fill(Color(255, (BYTE)rr, (BYTE)gg, (BYTE)bb));
+                GraphicsPath path;
+                REAL radius = unit * 0.16f;
+                REAL dd = radius * 2;
+                path.AddArc(r.X, r.Y, dd, dd, 180, 90);
+                path.AddArc(r.X + r.Width - dd, r.Y, dd, dd, 270, 90);
+                path.AddArc(r.X + r.Width - dd, r.Y + r.Height - dd, dd, dd, 0, 90);
+                path.AddArc(r.X, r.Y + r.Height - dd, dd, dd, 90, 90);
+                path.CloseFigure();
+                g.FillPath(&fill, &path);
+                g.DrawPath(&borderPen, &path);
+                if(t < 0.25f) {
+                    textBrush.SetColor(Color(255, 220, 220, 220));
+                } else {
+                    textBrush.SetColor(Color(255, 255, 255, 255));
+                }
+                g.DrawString(k.label, (INT)wcslen(k.label), &labelFont, r, &center, &textBrush);
+            }
+        }
+    }
+    BitBlt(di->hDC, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDC);
+}
+
+static void positionStatsDialog() {
+    if(!hDlgStats) {
+        return;
+    }
+    RECT rt;
+    GetWindowRect(hDlgStats, &rt);
+    int w = rt.right - rt.left;
+    int h = rt.bottom - rt.top;
+    int x = desktopRect.left + ((desktopRect.right - desktopRect.left) - w) / 2;
+    int y = desktopRect.top + ((desktopRect.bottom - desktopRect.top) - h) * 40 / 100;
+    if(x < desktopRect.left) {
+        x = desktopRect.left;
+    }
+    if(y < desktopRect.top) {
+        y = desktopRect.top;
+    }
+    SetWindowPos(hDlgStats, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void showStatsDialog() {
+    if(!hDlgStats) {
+        return;
+    }
+    if(IsWindowVisible(hDlgStats)) {
+        SetForegroundWindow(hDlgStats);
+        return;
+    }
+    positionStatsDialog();
+    ShowWindow(hDlgStats, SW_SHOW);
+    SetForegroundWindow(hDlgStats);
+    refreshAppPathMap();
+    refreshStatsWindow();
+    // Repaint the charts on every open; when nothing changed the refresh above
+    // deliberately skips it, but a freshly shown window needs one draw.
+    InvalidateRect(GetDlgItem(hDlgStats, IDC_STATS_HOURS), NULL, FALSE);
+    InvalidateRect(GetDlgItem(hDlgStats, IDC_STATS_HEATMAP), NULL, FALSE);
+}
+
+static void exportStatsCsv(HWND hwndDlg) {
+    WCHAR file[MAX_PATH] = L"keycastow_stats.csv";
+    OPENFILENAMEW ofn;
+    ZeroMemory(&ofn, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwndDlg;
+    ofn.lpstrFilter = L"CSV 文件 (*.csv)\0*.csv\0所有文件\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"csv";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if(GetSaveFileNameW(&ofn)) {
+        if(statsExportCsv(file)) {
+            MessageBox(hwndDlg, L"已导出 CSV 文件（含快捷键统计）。", L"KeyCastOW 统计",
+                    MB_OK | MB_ICONINFORMATION);
+        } else {
+            MessageBox(hwndDlg, L"导出失败，请检查目标目录是否可写。", L"KeyCastOW 统计",
+                    MB_OK | MB_ICONWARNING);
+        }
+    }
+}
+
+static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch(msg) {
+        case WM_INITDIALOG:
+            {
+                hDlgStats = hwndDlg;
+                HWND hRange = GetDlgItem(hwndDlg, IDC_STATS_RANGE);
+                ComboBox_AddString(hRange, L"今日");
+                ComboBox_AddString(hRange, L"本周");
+                ComboBox_AddString(hRange, L"本月");
+                ComboBox_AddString(hRange, L"全部");
+                ComboBox_SetCurSel(hRange, 0);
+                setupStatsLists(hwndDlg);
+                CheckDlgButton(hwndDlg, IDC_STATS_ALLKEYS,
+                        GetPrivateProfileInt(L"KeyCastOW", L"statsShowAllKeys", 0, iniFile)
+                                ? BST_CHECKED : BST_UNCHECKED);
+                CheckDlgButton(hwndDlg, IDC_STATS_COMBO,
+                        GetPrivateProfileInt(L"KeyCastOW", L"statsComboMode", 0, iniFile)
+                                ? BST_CHECKED : BST_UNCHECKED);
+                SetTimer(hwndDlg, 1, 1000, NULL);
+                refreshStatsWindow();
+            }
+            return TRUE;
+        case WM_COMMAND:
+            switch(LOWORD(wParam)) {
+                case IDC_STATS_RANGE:
+                    if(HIWORD(wParam) == CBN_SELCHANGE) {
+                        refreshStatsWindow();
+                    }
+                    return TRUE;
+                case IDC_STATS_ALLKEYS:
+                    if(HIWORD(wParam) == BN_CLICKED) {
+                        writeSettingInt(L"statsShowAllKeys",
+                                IsDlgButtonChecked(hwndDlg, IDC_STATS_ALLKEYS) == BST_CHECKED);
+                        refreshStatsWindow();
+                    }
+                    return TRUE;
+                case IDC_STATS_COMBO:
+                    if(HIWORD(wParam) == BN_CLICKED) {
+                        writeSettingInt(L"statsComboMode",
+                                IsDlgButtonChecked(hwndDlg, IDC_STATS_COMBO) == BST_CHECKED);
+                        refreshStatsWindow();
+                    }
+                    return TRUE;
+                case IDC_STATS_EXPORT:
+                    exportStatsCsv(hwndDlg);
+                    return TRUE;
+                case IDC_STATS_RESET:
+                    if(MessageBox(hwndDlg, L"确定清空所有统计数据吗？此操作不可恢复。",
+                            L"KeyCastOW 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        statsClear();
+                        refreshStatsWindow();
+                    }
+                    return TRUE;
+                case IDCANCEL:
+                    ShowWindow(hwndDlg, SW_HIDE);
+                    return TRUE;
+            }
+            break;
+        case WM_TIMER:
+            if(wParam == 1 && IsWindowVisible(hwndDlg)) {
+                refreshStatsWindow();
+            }
+            return TRUE;
+        case WM_DRAWITEM:
+            if(wParam == IDC_STATS_HOURS) {
+                drawStatsHours((LPDRAWITEMSTRUCT)lParam);
+            } else if(wParam == IDC_STATS_HEATMAP) {
+                drawStatsHeatmap((LPDRAWITEMSTRUCT)lParam);
+            }
+            return TRUE;
+        case WM_CLOSE:
+            ShowWindow(hwndDlg, SW_HIDE);
+            return TRUE;
+        case WM_DESTROY:
+            KillTimer(hwndDlg, 1);
+            if(hDlgStats == hwndDlg) {
+                hDlgStats = NULL;
+            }
+            return TRUE;
+    }
+    return FALSE;
+}
+
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
 
     switch(message) {
         case WM_APP_TICKER_TICK:
             updateTrayLockIcons(FALSE);
+            statsTick();
             startFade();
             break;
         case WM_APP_PREVIEW_TICK:
@@ -3343,8 +4267,10 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
 
                 hPopMenu = CreatePopupMenu();
                 AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"设置(&S)..." );
+                AppendMenu( hPopMenu, MF_STRING, MENU_STATS,   L"统计(&T)..." );
                 AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"恢复默认设置(&R)" );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
+                AppendMenu( hPopMenu, MF_STRING, MENU_SHOWKEYS, L"显示按键(&D)" );
                 AppendMenu( hPopMenu, MF_STRING, MENU_SOUNDMUTE, L"静音音效(&M)" );
                 AppendMenu( hPopMenu, MF_STRING, MENU_AUTOSTART, L"开机自启(&A)" );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
@@ -3384,6 +4310,12 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 {
                     case MENU_CONFIG:
                         showSettingsDialog();
+                        break;
+                    case MENU_STATS:
+                        showStatsDialog();
+                        break;
+                    case MENU_SHOWKEYS:
+                        setDisplayEnabled(!displayEnabled);
                         break;
                     case MENU_RESTORE:
                         DeleteFile(iniFile);
@@ -3454,6 +4386,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         break;
 #endif
                     case MENU_EXIT:
+                        statsShutdown();
                         removeTrayLockIcons();
                         Shell_NotifyIcon( NIM_DELETE, &nid );
                         ExitProcess(0);
@@ -3633,6 +4566,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     }
 
     loadSettings();
+    statsInit(iniFile);
     autoStartEnabled = queryAutoStart();
     if(autoStartEnabled) {
         // Refresh the Run entry in case the exe was moved since last time.
@@ -3641,6 +4575,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     updateTrayLockIcons(TRUE);
     updateCanvasSize(deskOrigin);
     hDlgSettings = CreateDialog(hThisInst, MAKEINTRESOURCE(IDD_DLGSETTINGS), NULL, (DLGPROC)SettingsWndProc);
+    hDlgStats = CreateDialog(hThisInst, MAKEINTRESOURCE(IDD_DLGSTATS), NULL, (DLGPROC)StatsWndProc);
     MyRegisterClassEx(hThisInst, L"STAMP", DraggableWndProc);
     hWndStamp = CreateWindowEx(
             WS_EX_LAYERED | WS_EX_NOACTIVATE,
@@ -3649,7 +4584,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
             NULL, NULL, hThisInst, NULL);
 
     if (!RegisterHotKey( NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-        MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义用于开关捕获的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
+        MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
     }
     UpdateWindow(hMainWnd);
 
@@ -3669,23 +4604,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     while( GetMessage(&msg, NULL, 0, 0) )    {
         if (msg.message == WM_HOTKEY) {
-            if(captureEnabled) {
-                showText(L"\u263b - KeyCastOW 已关闭", 1);
-                captureEnabled = FALSE;
-                if(moshook) {
-                    UnhookWindowsHookEx(moshook);
-                    moshook = NULL;
-                }
-            } else {
-                showText(L"\u263b - KeyCastOW 已开启", 1);
-                captureEnabled = TRUE;
-                if(!kbdhook) {
-                    kbdhook = SetWindowsHookEx(WH_KEYBOARD_LL, LLKeyboardProc, hInstance, NULL);
-                }
-                if(!moshook) {
-                    moshook = SetWindowsHookEx(WH_MOUSE_LL, LLMouseProc, hThisInst, 0);
-                }
-            }
+            setDisplayEnabled(!displayEnabled);
         } else {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
@@ -3694,6 +4613,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     UnhookWindowsHookEx(kbdhook);
     UnhookWindowsHookEx(moshook);
+    statsShutdown();
     UnregisterHotKey(NULL, 1);
     delete gCanvas;
     delete fontPlus;

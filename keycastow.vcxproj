@@ -13,9 +13,11 @@
   <ItemGroup>
     <ClCompile Include="keycast.cpp" />
     <ClCompile Include="keylog.cpp" />
+    <ClCompile Include="stats.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h" />
+    <ClInclude Include="stats.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="keycastow.rc" />
