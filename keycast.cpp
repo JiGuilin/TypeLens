@@ -73,6 +73,7 @@ BOOL draggableLabel = FALSE;
 #define TICKER_BAR_GAP       6
 BOOL tickerMode = TRUE;
 REAL tickerLabelHeight = 0;
+static WCHAR *tickerAlloc = textBuffer;
 
 UINT tcModifiers = MOD_ALT;
 UINT tcKey = 0x42;      // 0x42 is 'b'
@@ -222,6 +223,26 @@ static void tickerBandRect(RectF &band) {
         band.Height = 1;
     }
 }
+static void tickerPruneDead() {
+    DWORD n = 0;
+    for(DWORD i = 0; i < labelCount; i++) {
+        if(keyLabels[i].time > 0 && keyLabels[i].length > 0) {
+            if(n != i) {
+                keyLabels[n].text = keyLabels[i].text;
+                keyLabels[n].length = keyLabels[i].length;
+                keyLabels[n].reveal = keyLabels[i].reveal;
+                keyLabels[n].time = keyLabels[i].time;
+                keyLabels[n].fade = keyLabels[i].fade;
+                keyLabels[n].rect = keyLabels[i].rect;
+            }
+            n++;
+        }
+    }
+    labelCount = n;
+    if(labelCount == 0) {
+        tickerAlloc = textBuffer;
+    }
+}
 void eraseLabel(int i) {
     if(tickerMode) {
         RectF band;
@@ -259,54 +280,109 @@ void drawLabelFrame(Graphics* g, const Pen* pen, const Brush* brush, RectF &rc, 
     }
 }
 #define BR(alpha, bgr) (alpha<<24|bgr>>16|(bgr&0x0000ff00)|(bgr&0x000000ff)<<16)
-void updateLabel(int i) {
-    eraseLabel(i);
+// Draws every ticker chunk as its own label, flowing from the right edge to
+// the left. Chunks are separated by `labelSpacing` pixels.
+static void drawTicker() {
+    tickerPruneDead();
+    eraseLabel(0);
 
-    if(tickerMode) {
-        RectF band;
-        tickerBandRect(band);
-        REAL r = 1.0f*keyLabels[i].time/labelSettings.fadeDuration;
-        r = (r > 1.0f) ? 1.0f : r;
-        int bgAlpha = (int)(r*labelSettings.bgOpacity);
-        int textAlpha = (int)(r*labelSettings.textOpacity);
-        int borderAlpha = (int)(r*labelSettings.borderOpacity);
-
-        if(keyLabels[i].length > 0) {
-            Pen penPlus(Color::Color(BR(borderAlpha, labelSettings.borderColor)), labelSettings.borderSize+0.0f);
-            SolidBrush brushPlus(Color::Color(BR(bgAlpha, labelSettings.bgColor)));
-            drawLabelFrame(gCanvas, &penPlus, &brushPlus, band, (REAL)labelSettings.cornerSize);
-        }
-
-        DWORD vis = (keyLabels[i].reveal < keyLabels[i].length) ? keyLabels[i].reveal : keyLabels[i].length;
-        REAL textWidth = 0;
-        if(vis > 0) {
-            RectF box;
-            gCanvas->MeasureString(keyLabels[i].text, (INT)vis, fontPlus, PointF(0, 0), &box);
-            textWidth = box.Width;
-            REAL tx = band.X + band.Width - labelSettings.borderSize - box.Width;
-            REAL ty = band.Y + (band.Height - box.Height)/2;
-            SolidBrush textBrushPlus(Color(BR(textAlpha, labelSettings.textColor)));
-            gCanvas->DrawString(keyLabels[i].text, (INT)vis, fontPlus, PointF(tx, ty), &textBrushPlus);
-        }
-
-        REAL trackX = band.X + labelSettings.borderSize;
-        REAL trackW = band.Width - 2*labelSettings.borderSize;
-        if(trackW > 0) {
-            REAL barY = band.Y + band.Height + TICKER_BAR_GAP;
-            SolidBrush trackBrush(Color::Color(BR((int)(r*70), labelSettings.bgColor)));
-            gCanvas->FillRectangle(&trackBrush, trackX, barY, trackW, (REAL)TICKER_BAR_HEIGHT);
-            REAL ratio = textWidth / trackW;
-            if(ratio > 1.0f) {
-                ratio = 1.0f;
-            }
-            REAL fillW = trackW * ratio;
-            if(fillW > 0) {
-                SolidBrush fillBrush(Color::Color(BR(borderAlpha, labelSettings.borderColor)));
-                gCanvas->FillRectangle(&fillBrush, trackX + trackW - fillW, barY, fillW, (REAL)TICKER_BAR_HEIGHT);
-            }
-        }
+    RectF band;
+    tickerBandRect(band);
+    if(labelCount == 0) {
         return;
     }
+
+    REAL r = 0;
+    for(DWORD i = 0; i < labelCount; i++) {
+        REAL ri = 1.0f*keyLabels[i].time/labelSettings.fadeDuration;
+        if(ri > 1.0f) {
+            ri = 1.0f;
+        }
+        if(ri > r) {
+            r = ri;
+        }
+    }
+
+    int bgAlpha = (int)(r*labelSettings.bgOpacity);
+    int textAlpha = (int)(r*labelSettings.textOpacity);
+    int borderAlpha = (int)(r*labelSettings.borderOpacity);
+    Pen penPlus(Color::Color(BR(borderAlpha, labelSettings.borderColor)), labelSettings.borderSize+0.0f);
+    SolidBrush brushPlus(Color::Color(BR(bgAlpha, labelSettings.bgColor)));
+    SolidBrush textBrushPlus(Color(BR(textAlpha, labelSettings.textColor)));
+
+    REAL gap = (REAL)labelSpacing;
+    REAL right = band.X + band.Width - labelSettings.borderSize;
+    REAL cursor = right;
+    REAL totalWidth = 0;
+    REAL xs[MAXLABELS];
+    REAL ws[MAXLABELS];
+
+    for(DWORD k = labelCount; k > 0; k--) {
+        DWORD i = k - 1;
+        KeyLabel &kl = keyLabels[i];
+        DWORD vis = (kl.reveal < kl.length) ? kl.reveal : kl.length;
+        RectF box;
+        if(vis > 0) {
+            gCanvas->MeasureString(kl.text, (INT)vis, fontPlus, PointF(0, 0), &box);
+        }
+        REAL w = box.Width + 2*labelSettings.borderSize;
+        if(w < labelSettings.cornerSize + 1) {
+            w = (REAL)labelSettings.cornerSize + 1;
+        }
+        REAL x = cursor - w;
+        xs[i] = x;
+        ws[i] = w;
+        kl.rect = RectF(x, band.Y, w, band.Height);
+        totalWidth += w;
+        cursor = x - gap;
+    }
+    if(labelCount > 1) {
+        totalWidth += gap * (labelCount - 1);
+    }
+
+    // one continuous bar behind all chunks so the spacing between them is
+    // filled with the bar background instead of showing the desktop
+    REAL barLeft = xs[0];
+    if(barLeft < band.X) {
+        barLeft = band.X;
+    }
+    RectF barRect(barLeft, band.Y, right - barLeft, band.Height);
+    if(barRect.Width > 0) {
+        drawLabelFrame(gCanvas, &penPlus, &brushPlus, barRect, (REAL)labelSettings.cornerSize);
+    }
+
+    for(DWORD i = 0; i < labelCount; i++) {
+        DWORD vis = (keyLabels[i].reveal < keyLabels[i].length) ? keyLabels[i].reveal : keyLabels[i].length;
+        if(vis > 0) {
+            gCanvas->DrawString(keyLabels[i].text, (INT)vis, fontPlus,
+                    PointF(xs[i] + labelSettings.borderSize, band.Y + labelSettings.borderSize),
+                    &textBrushPlus);
+        }
+    }
+
+    REAL trackX = band.X + labelSettings.borderSize;
+    REAL trackW = band.Width - 2*labelSettings.borderSize;
+    if(trackW > 0) {
+        REAL barY = band.Y + band.Height + TICKER_BAR_GAP;
+        SolidBrush trackBrush(Color::Color(BR((int)(r*70), labelSettings.bgColor)));
+        gCanvas->FillRectangle(&trackBrush, trackX, barY, trackW, (REAL)TICKER_BAR_HEIGHT);
+        REAL ratio = totalWidth / trackW;
+        if(ratio > 1.0f) {
+            ratio = 1.0f;
+        }
+        REAL fillW = trackW * ratio;
+        if(fillW > 0) {
+            SolidBrush fillBrush(Color::Color(BR(borderAlpha, labelSettings.borderColor)));
+            gCanvas->FillRectangle(&fillBrush, trackX + trackW - fillW, barY, fillW, (REAL)TICKER_BAR_HEIGHT);
+        }
+    }
+}
+void updateLabel(int i) {
+    if(tickerMode) {
+        drawTicker();
+        return;
+    }
+    eraseLabel(i);
 
     if(keyLabels[i].length > 0) {
         RectF &rc = keyLabels[i].rect;
@@ -335,7 +411,9 @@ void updateLabel(int i) {
 }
 
 void fadeLastLabel(BOOL whether) {
-    keyLabels[labelCount-1].fade = whether;
+    if(labelCount > 0) {
+        keyLabels[labelCount-1].fade = whether;
+    }
 }
 
 static int newStrokeCount = 0;
@@ -361,17 +439,37 @@ static void startFade() {
         }
     }
 
+    if(tickerMode) {
+        DWORD i;
+        BOOL revealing = FALSE;
+        for(i = 0; i < labelCount; i++) {
+            if(keyLabels[i].reveal < keyLabels[i].length) {
+                keyLabels[i].reveal++;
+                revealing = TRUE;
+            }
+        }
+        if(revealing) {
+            // keep the whole line alive while the typewriter animation runs
+            for(i = 0; i < labelCount; i++) {
+                keyLabels[i].time = labelSettings.lingerTime+labelSettings.fadeDuration;
+            }
+        } else {
+            for(i = 0; i < labelCount; i++) {
+                if(keyLabels[i].fade && keyLabels[i].time > 0) {
+                    keyLabels[i].time -= SHOWTIMER_INTERVAL;
+                    if(keyLabels[i].time < 0) {
+                        keyLabels[i].time = 0;
+                    }
+                }
+            }
+        }
+        drawTicker();
+        updateLayeredWindow(hMainWnd);
+        return;
+    }
+
     for(i = 0; i < labelCount; i++) {
         RectF &rt = keyLabels[i].rect;
-        if(tickerMode && keyLabels[i].reveal < keyLabels[i].length) {
-            // typewriter effect: reveal one more character on every tick and
-            // keep the label alive until the whole line has been typed out
-            keyLabels[i].reveal++;
-            keyLabels[i].time = labelSettings.lingerTime+labelSettings.fadeDuration;
-            updateLabel(i);
-            dirty = TRUE;
-            continue;
-        }
         if(keyLabels[i].time > labelSettings.fadeDuration) {
             if(keyLabels[i].fade) {
                 keyLabels[i].time -= SHOWTIMER_INTERVAL;
@@ -412,25 +510,83 @@ bool outOfLine(LPCWSTR text) {
     bool out = cx >= canvasSize.cx;
     return out;
 }
-// Returns TRUE when appending text would push the ticker line past its left
-// edge (or past the end of the text buffer).
-static BOOL tickerOverflow(LPCWSTR text) {
-    KeyLabel &kl = keyLabels[0];
-    if(kl.length == 0) {
-        return FALSE;
+static REAL tickerTextWidth(LPCWSTR text, DWORD len) {
+    if(len == 0) {
+        return 0;
     }
-    size_t addLen = wcslen(text);
-    if(kl.text + kl.length + addLen + 1 >= textBufferEnd) {
-        return TRUE;
+    RectF box;
+    gCanvas->MeasureString(text, (INT)len, fontPlus, PointF(0, 0), &box);
+    return box.Width;
+}
+static REAL tickerMaxWidth() {
+    return (REAL)(canvasSize.cx - 2*TICKER_MARGIN - 2*labelSettings.borderSize);
+}
+static REAL tickerContentWidth() {
+    REAL w = 0;
+    for(DWORD i = 0; i < labelCount; i++) {
+        w += tickerTextWidth(keyLabels[i].text, keyLabels[i].length) + 2*labelSettings.borderSize;
+        if(i + 1 < labelCount) {
+            w += labelSpacing;
+        }
     }
-    REAL avail = (REAL)(canvasSize.cx - 2*TICKER_MARGIN - 2*labelSettings.borderSize);
-    if(avail <= 0) {
-        return TRUE;
+    return w;
+}
+static void tickerResetLine() {
+    labelCount = 0;
+    tickerAlloc = textBuffer;
+}
+static void tickerAddChunk(LPCWSTR text, size_t newLen) {
+    if(labelCount > 0) {
+        REAL total = tickerContentWidth() + labelSpacing
+                   + tickerTextWidth(text, (DWORD)newLen) + 2*labelSettings.borderSize;
+        if(total > tickerMaxWidth()) {
+            tickerResetLine();
+        }
     }
-    RectF oldBox, newBox;
-    gCanvas->MeasureString(kl.text, (INT)kl.length, fontPlus, PointF(0, 0), &oldBox);
-    gCanvas->MeasureString(text, (INT)addLen, fontPlus, PointF(0, 0), &newBox);
-    return (oldBox.Width + newBox.Width) > avail;
+    if(labelCount >= MAXLABELS || tickerAlloc + newLen + 1 > textBufferEnd) {
+        tickerResetLine();
+    }
+    KeyLabel &kl = keyLabels[labelCount];
+    kl.text = tickerAlloc;
+    wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
+    kl.length = (DWORD)newLen;
+    kl.reveal = 0;
+    kl.time = labelSettings.lingerTime+labelSettings.fadeDuration;
+    kl.fade = TRUE;
+    tickerAlloc += newLen + 1;
+    labelCount++;
+}
+// Splits the ticker into chunks. A new chunk is started when the user pauses
+// longer than keyStrokeDelay, when a new kind of event arrives (behavior 1),
+// or when the line would reach its left edge.
+static void tickerShowText(LPCWSTR text, size_t newLen, int behavior) {
+    tickerPruneDead();
+    if(behavior == 2 && labelCount > 0) {
+        KeyLabel &kl = keyLabels[labelCount-1];
+        wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
+        kl.length = (DWORD)newLen;
+        kl.reveal = 0;
+        tickerAlloc = kl.text + newLen + 1;
+    } else if(behavior == 1 || labelCount == 0 || newStrokeCount <= 0) {
+        tickerAddChunk(text, newLen);
+    } else {
+        KeyLabel &kl = keyLabels[labelCount-1];
+        REAL total = tickerContentWidth() + tickerTextWidth(text, (DWORD)newLen);
+        LPWSTR tail = kl.text + kl.length;
+        if(total > tickerMaxWidth() || tail + newLen + 1 >= textBufferEnd) {
+            tickerResetLine();
+            tickerAddChunk(text, newLen);
+        } else {
+            wcscpy_s(tail, (size_t)(textBufferEnd - tail), text);
+            kl.length += (DWORD)newLen;
+            tickerAlloc = tail + newLen + 1;
+        }
+    }
+    for(DWORD i = 0; i < labelCount; i++) {
+        keyLabels[i].time = labelSettings.lingerTime+labelSettings.fadeDuration;
+        keyLabels[i].fade = TRUE;
+    }
+    drawTicker();
 }
 /*
  * behavior 0: append text to last label
@@ -451,29 +607,21 @@ void showText(LPCWSTR text, int behavior = 0) {
 #endif
 
     DWORD i;
+    if (tickerMode) {
+        if (behavior == 3) {
+            wcscpy_s(deferredLabel, 64, text);
+            deferredTime = 120;
+            newStrokeCount = labelSettings.keyStrokeDelay;
+            return;
+        }
+        tickerShowText(text, newLen, behavior);
+        newStrokeCount = labelSettings.keyStrokeDelay;
+        updateLayeredWindow(hMainWnd);
+        return;
+    }
     if (behavior == 3) {
         wcscpy_s(deferredLabel, 64, text);
         deferredTime = 120;
-    } else if (tickerMode) {
-        KeyLabel &kl = keyLabels[0];
-        BOOL reset = (behavior == 2) || (kl.time <= 0) || (kl.length == 0) || tickerOverflow(text);
-        if (!reset) {
-            LPWSTR tail = kl.text + kl.length;
-            if (tail + newLen + 1 >= textBufferEnd) {
-                reset = TRUE;
-            } else {
-                wcscpy_s(tail, (size_t)(textBufferEnd - tail), text);
-                kl.length += (DWORD)newLen;
-            }
-        }
-        if (reset) {
-            if (kl.text + newLen + 1 >= textBufferEnd) {
-                kl.text = textBuffer;
-            }
-            wcscpy_s(kl.text, (size_t)(textBufferEnd - kl.text), text);
-            kl.length = (DWORD)newLen;
-            kl.reveal = 0;
-        }
     } else if (behavior == 2) {
         wcscpy_s(keyLabels[labelCount-1].text, textBufferEnd-keyLabels[labelCount-1].text, text);
         keyLabels[labelCount-1].length = newLen;
@@ -570,18 +718,8 @@ void prepareLabels() {
         RectF box;
         gCanvas->MeasureString(L"Ay", 2, fontPlus, PointF(0, 0), &box);
         tickerLabelHeight = box.Height + 2*labelSettings.borderSize;
-        labelCount = 1;
-        keyLabels[0].rect.X = (REAL)TICKER_MARGIN;
-        keyLabels[0].rect.Height = tickerLabelHeight;
-        keyLabels[0].rect.Y = (REAL)(canvasSize.cy - tickerLabelHeight - TICKER_BOTTOM_MARGIN - TICKER_BAR_HEIGHT - TICKER_BAR_GAP);
-        keyLabels[0].rect.Width = (REAL)(canvasSize.cx - 2*TICKER_MARGIN);
-        if(keyLabels[0].time > labelSettings.lingerTime+labelSettings.fadeDuration) {
-            keyLabels[0].time = labelSettings.lingerTime+labelSettings.fadeDuration;
-        }
         gCanvas->Clear(clearColor);
-        if(keyLabels[0].time > 0) {
-            updateLabel(0);
-        }
+        drawTicker();
         stamp(hWndStamp, branding);
         return;
     }
