@@ -4928,27 +4928,25 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
 
                 CheckDlgButton(hwndDlg, IDC_ABOUT_AUTOUPDATE,
                         updateGetAutoUpdate() ? BST_CHECKED : BST_UNCHECKED);
-                HWND hFreq = GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ);
-                ComboBox_AddString(hFreq, T(L"每天"));
-                ComboBox_AddString(hFreq, T(L"每 3 天"));
-                ComboBox_AddString(hFreq, T(L"每周"));
-                ComboBox_AddString(hFreq, T(L"每月"));
                 int days = updateGetFrequencyDays();
-                int sel = 2;
+                int freqId = IDC_ABOUT_FREQ_7;
                 if(days == 1) {
-                    sel = 0;
+                    freqId = IDC_ABOUT_FREQ_1;
                 } else if(days == 3) {
-                    sel = 1;
+                    freqId = IDC_ABOUT_FREQ_3;
                 } else if(days == 30) {
-                    sel = 3;
+                    freqId = IDC_ABOUT_FREQ_30;
                 }
-                ComboBox_SetCurSel(hFreq, sel);
-                EnableWindow(hFreq, updateGetAutoUpdate());
-                HWND hLang = GetDlgItem(hwndDlg, IDC_ABOUT_LANGUAGE);
-                ComboBox_AddString(hLang, T(L"跟随系统"));
-                ComboBox_AddString(hLang, T(L"中文"));
-                ComboBox_AddString(hLang, L"English");
-                ComboBox_SetCurSel(hLang, langGetSetting());
+                CheckDlgButton(hwndDlg, freqId, BST_CHECKED);
+                BOOL autoUpdate = updateGetAutoUpdate();
+                EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_1), autoUpdate);
+                EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_3), autoUpdate);
+                EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_7), autoUpdate);
+                EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_30), autoUpdate);
+                int language = langGetSetting();
+                CheckDlgButton(hwndDlg, language == 0 ? IDC_ABOUT_LANG_AUTO
+                        : (language == 1 ? IDC_ABOUT_LANG_ZH : IDC_ABOUT_LANG_EN),
+                        BST_CHECKED);
                 ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL), SW_HIDE);
                 refreshAboutUpdate(hwndDlg);
 
@@ -4982,30 +4980,36 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     {
                         BOOL enabled = IsDlgButtonChecked(hwndDlg, IDC_ABOUT_AUTOUPDATE) == BST_CHECKED;
                         updateSetAutoUpdate(enabled);
-                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ), enabled);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_1), enabled);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_3), enabled);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_7), enabled);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_FREQ_30), enabled);
                     }
                     return TRUE;
-                case IDC_ABOUT_UPDATEFREQ:
-                    if(HIWORD(wParam) == CBN_SELCHANGE) {
-                        int s = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ));
+                case IDC_ABOUT_FREQ_1:
+                case IDC_ABOUT_FREQ_3:
+                case IDC_ABOUT_FREQ_7:
+                case IDC_ABOUT_FREQ_30:
+                    {
+                        int id = LOWORD(wParam);
                         int d = 7;
-                        if(s == 0) {
+                        if(id == IDC_ABOUT_FREQ_1) {
                             d = 1;
-                        } else if(s == 1) {
+                        } else if(id == IDC_ABOUT_FREQ_3) {
                             d = 3;
-                        } else if(s == 3) {
+                        } else if(id == IDC_ABOUT_FREQ_30) {
                             d = 30;
                         }
                         updateSetFrequencyDays(d);
                     }
                     return TRUE;
-                case IDC_ABOUT_LANGUAGE:
-                    if(HIWORD(wParam) == CBN_SELCHANGE) {
-                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ABOUT_LANGUAGE));
-                        langSetSetting(sel);
-                        // Do not open a message box from inside CBN_SELCHANGE:
-                        // the combo is still finishing its notification and the
-                        // dropdown can stay stuck. Post instead.
+                case IDC_ABOUT_LANG_AUTO:
+                case IDC_ABOUT_LANG_ZH:
+                case IDC_ABOUT_LANG_EN:
+                    {
+                        int id = LOWORD(wParam);
+                        langSetSetting(id == IDC_ABOUT_LANG_AUTO ? 0
+                                : (id == IDC_ABOUT_LANG_ZH ? 1 : 2));
                         PostMessageW(hwndDlg, WM_APP_LANG_RESTART, 0, 0);
                     }
                     return TRUE;
