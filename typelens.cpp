@@ -3481,6 +3481,7 @@ static void showSettingsDialog() {
 // --- statistics window ----------------------------------------------------
 static StatsSnapshot gStatsSnap;
 static BOOL gStatsSnapValid = FALSE;
+static int gStatsChartMode = 0; // 0 = hourly bars, 1 = daily trend line
 
 struct HeatKey {
     UINT vk;
@@ -4021,7 +4022,11 @@ static void refreshStatsWindow() {
 
     WCHAR rangeText[64], hoursLabel[160], currentHours[160] = L"";
     statsRangeLabel(range, rangeText, 64);
-    swprintf_s(hoursLabel, L"每小时按键   %s", rangeText);
+    if(gStatsChartMode == 1) {
+        swprintf_s(hoursLabel, L"每日趋势   %s", rangeText);
+    } else {
+        swprintf_s(hoursLabel, L"每小时按键   %s", rangeText);
+    }
     if(GetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, currentHours, 160) == 0
             || wcscmp(currentHours, hoursLabel) != 0) {
         SetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, hoursLabel);
@@ -4190,6 +4195,125 @@ static void drawStatsHours(LPDRAWITEMSTRUCT di) {
             g.DrawString(L"23时", 3, &labelFont,
                     RectF(left + 23 * barW, top + chartH + 2, barW, bottom - 2),
                     &center, &textBrush);
+        }
+    }
+    BitBlt(di->hDC, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, oldBmp);
+    DeleteObject(memBmp);
+    DeleteDC(memDC);
+}
+
+// Draws the daily (or bucketed) key trend as a line with a light filled area.
+static void drawStatsTrend(LPDRAWITEMSTRUCT di) {
+    int w = di->rcItem.right - di->rcItem.left;
+    int h = di->rcItem.bottom - di->rcItem.top;
+    if(w <= 0 || h <= 0) {
+        return;
+    }
+    HDC memDC = CreateCompatibleDC(di->hDC);
+    HBITMAP memBmp = CreateCompatibleBitmap(di->hDC, w, h);
+    if(!memDC || !memBmp) {
+        if(memBmp) {
+            DeleteObject(memBmp);
+        }
+        if(memDC) {
+            DeleteDC(memDC);
+        }
+        return;
+    }
+    HGDIOBJ oldBmp = SelectObject(memDC, memBmp);
+    {
+        Graphics g(memDC);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+        g.Clear(Color(255, 250, 250, 250));
+
+        int range = ComboBox_GetCurSel(GetDlgItem(hDlgStats, IDC_STATS_RANGE));
+        if(range < 0 || range > STATS_RANGE_ALL) {
+            range = STATS_RANGE_TODAY;
+        }
+        StatsDayPoint pts[64];
+        int n = statsTrendSeries(range, pts, 64);
+        DWORD maxCount = 0;
+        for(int i = 0; i < n; i++) {
+            if(pts[i].keys > maxCount) {
+                maxCount = pts[i].keys;
+            }
+        }
+
+        Font labelFont(L"Segoe UI", 7.5f, FontStyleRegular, UnitPixel);
+        StringFormat center;
+        center.SetAlignment(StringAlignmentCenter);
+        SolidBrush textBrush(Color(255, 80, 80, 80));
+        if(n == 0 || maxCount == 0) {
+            g.DrawString(L"暂无数据", 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
+                    &center, &textBrush);
+        } else {
+            REAL left = 38, right = 10, top = 14, bottom = 18;
+            REAL chartW = w - left - right;
+            REAL chartH = h - top - bottom;
+
+            Pen gridPen(Color(255, 232, 232, 232), 1.0f);
+            g.DrawLine(&gridPen, left, top, left + chartW, top);
+            g.DrawLine(&gridPen, left, top + chartH / 2, left + chartW, top + chartH / 2);
+            g.DrawLine(&gridPen, left, top + chartH, left + chartW, top + chartH);
+
+            StringFormat rightAlign;
+            rightAlign.SetAlignment(StringAlignmentFar);
+            WCHAR value[24];
+            swprintf_s(value, L"%u", maxCount);
+            g.DrawString(value, (INT)wcslen(value), &labelFont,
+                    RectF(0, top - 6, left - 4, 12), &rightAlign, &textBrush);
+            g.DrawString(L"0", 1, &labelFont,
+                    RectF(0, top + chartH - 6, left - 4, 12), &rightAlign, &textBrush);
+
+            PointF points[64];
+            for(int i = 0; i < n; i++) {
+                REAL x = (n == 1) ? (left + chartW / 2)
+                        : (left + chartW * (REAL)i / (REAL)(n - 1));
+                REAL y = top + chartH * (1.0f - (REAL)pts[i].keys / (REAL)maxCount);
+                points[i] = PointF(x, y);
+            }
+
+            if(n > 1) {
+                PointF area[66];
+                area[0] = PointF(points[0].X, top + chartH);
+                for(int i = 0; i < n; i++) {
+                    area[i + 1] = points[i];
+                }
+                area[n + 1] = PointF(points[n - 1].X, top + chartH);
+                SolidBrush fillBrush(Color(48, 70, 140, 220));
+                g.FillPolygon(&fillBrush, area, n + 2);
+                Pen linePen(Color(255, 70, 140, 220), 1.8f);
+                g.DrawLines(&linePen, points, n);
+            }
+            if(n <= 40) {
+                SolidBrush dotBrush(Color(255, 70, 140, 220));
+                for(int i = 0; i < n; i++) {
+                    g.FillEllipse(&dotBrush, points[i].X - 2.0f, points[i].Y - 2.0f, 4.0f, 4.0f);
+                }
+            }
+
+            int labelIdx[3] = {0, n / 2, n - 1};
+            for(int k = 0; k < 3; k++) {
+                int i = labelIdx[k];
+                if(k > 0 && i == labelIdx[k - 1]) {
+                    continue;
+                }
+                WCHAR date[16];
+                swprintf_s(date, L"%02d-%02d",
+                        (pts[i].date / 100) % 100, pts[i].date % 100);
+                REAL lx = points[i].X - 24.0f;
+                if(lx < left) {
+                    lx = left;
+                }
+                if(lx > (REAL)w - 48.0f) {
+                    lx = (REAL)w - 48.0f;
+                }
+                g.DrawString(date, (INT)wcslen(date), &labelFont,
+                        RectF(lx, top + chartH + 2, 48, bottom - 2),
+                        &center, &textBrush);
+            }
         }
     }
     BitBlt(di->hDC, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
@@ -4468,6 +4592,15 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 ComboBox_AddString(hRange, L"本月");
                 ComboBox_AddString(hRange, L"全部");
                 ComboBox_SetCurSel(hRange, 0);
+                HWND hChart = GetDlgItem(hwndDlg, IDC_STATS_CHARTMODE);
+                ComboBox_AddString(hChart, L"每小时");
+                ComboBox_AddString(hChart, L"每日趋势");
+                int chartMode = GetPrivateProfileInt(L"KeyCastOW", L"statsChartMode", 0, iniFile);
+                if(chartMode != 1) {
+                    chartMode = 0;
+                }
+                gStatsChartMode = chartMode;
+                ComboBox_SetCurSel(hChart, chartMode);
                 setupStatsLists(hwndDlg);
                 setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_TOPKEYS), gKeySortCol, gKeySortAsc);
                 setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_APPS), gAppSortCol, gAppSortAsc);
@@ -4486,6 +4619,15 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 case IDC_STATS_RANGE:
                     if(HIWORD(wParam) == CBN_SELCHANGE) {
                         refreshStatsWindow();
+                    }
+                    return TRUE;
+                case IDC_STATS_CHARTMODE:
+                    if(HIWORD(wParam) == CBN_SELCHANGE) {
+                        int mode = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_STATS_CHARTMODE));
+                        gStatsChartMode = (mode == 1) ? 1 : 0;
+                        writeSettingInt(L"statsChartMode", gStatsChartMode);
+                        refreshStatsWindow();
+                        InvalidateRect(GetDlgItem(hwndDlg, IDC_STATS_HOURS), NULL, FALSE);
                     }
                     return TRUE;
                 case IDC_STATS_ALLKEYS:
@@ -4621,7 +4763,11 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
             return TRUE;
         case WM_DRAWITEM:
             if(wParam == IDC_STATS_HOURS) {
-                drawStatsHours((LPDRAWITEMSTRUCT)lParam);
+                if(gStatsChartMode == 1) {
+                    drawStatsTrend((LPDRAWITEMSTRUCT)lParam);
+                } else {
+                    drawStatsHours((LPDRAWITEMSTRUCT)lParam);
+                }
             } else if(wParam == IDC_STATS_HEATMAP) {
                 drawStatsHeatmap((LPDRAWITEMSTRUCT)lParam);
             }

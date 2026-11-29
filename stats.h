@@ -42,12 +42,23 @@ struct StatsSnapshot {
     StatsComboEntry combos[STATS_MAX_COMBOS];
 };
 
+// One point of the daily trend series. Long ranges are bucketed, so date is
+// the first day covered by the point.
+struct StatsDayPoint {
+    int date;      // YYYYMMDD
+    DWORD keys;
+    DWORD mouse;
+    DWORD wheel;
+    DWORD activeMs;
+};
+
 BOOL statsInit(LPCWSTR iniPath);
 void statsShutdown();
 void statsTick();
 void statsOnKey(UINT vk, BOOL up, BOOL injected);
 void statsOnMouse(int action);
 void statsSnapshot(int range, StatsSnapshot *out);
+int statsTrendSeries(int range, StatsDayPoint *out, int max);
 void statsClear();
 void statsClearRange(int range);
 void statsClearBefore(int cutoffDate);

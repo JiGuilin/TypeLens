@@ -190,6 +190,14 @@ static void caseMigration(const std::wstring &base) {
     statsSnapshot(STATS_RANGE_ALL, &snap);
     check(snap.keys == 15, "all keys = 5 + 3 + 7");
     check(snap.keyCounts[VK_F1] == 5, "key counts loaded from shards");
+
+    StatsDayPoint pts[64];
+    int n = statsTrendSeries(STATS_RANGE_ALL, pts, 64);
+    DWORD trendKeys = 0;
+    for(int i = 0; i < n; i++) {
+        trendKeys += pts[i].keys;
+    }
+    check(n > 0 && trendKeys == 15, "trend series sums all days");
     statsShutdown();
 }
 

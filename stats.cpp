@@ -945,6 +945,63 @@ void statsSnapshot(int range, StatsSnapshot *out) {
     out->comboCount = cn;
 }
 
+// Fills up to max points for the trend chart. Ranges longer than max are
+// bucketed so the caller always gets a bounded, evenly spaced series. For
+// "all time" the series is clipped to the days that actually hold data.
+int statsTrendSeries(int range, StatsDayPoint *out, int max) {
+    if(!out || max <= 0) {
+        return 0;
+    }
+    int first = 0, last = 0;
+    rangeBounds(range, &first, &last);
+    if(range == STATS_RANGE_ALL) {
+        if(gDays.empty()) {
+            return 0;
+        }
+        first = gDays.begin()->first;
+        last = gDays.rbegin()->first;
+    }
+    if(first <= 0 || last < first) {
+        return 0;
+    }
+
+    int span = 0;
+    for(int d = first; ; d = shiftDate(d, 1)) {
+        span++;
+        if(d >= last || span > 10000) {
+            break;
+        }
+    }
+    if(span <= 0) {
+        return 0;
+    }
+
+    int points = (span < max) ? span : max;
+    int n = 0;
+    for(int p = 0; p < points; p++) {
+        int startOffset = (int)((LONGLONG)p * span / points);
+        int endOffset = (int)((LONGLONG)(p + 1) * span / points) - 1;
+        if(endOffset < startOffset) {
+            endOffset = startOffset;
+        }
+        int startDate = (p == 0) ? first : shiftDate(first, startOffset);
+        int endDate = shiftDate(first, endOffset);
+
+        StatsDayPoint &point = out[n];
+        memset(&point, 0, sizeof(point));
+        point.date = startDate;
+        for(std::map<int, DayStat>::iterator it = gDays.lower_bound(startDate);
+                it != gDays.end() && it->first <= endDate; ++it) {
+            point.keys += it->second.keys;
+            point.mouse += it->second.mouse;
+            point.wheel += it->second.wheel;
+            point.activeMs += it->second.activeMs;
+        }
+        n++;
+    }
+    return n;
+}
+
 // Spreadsheet programs treat fields starting with =, +, -, @ or a control
 // character as formulas. Prefix such values with an apostrophe so a process
 // name can never turn into a formula when the CSV is opened in Excel.
