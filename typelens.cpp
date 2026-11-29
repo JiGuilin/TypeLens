@@ -4677,6 +4677,17 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
             ReleaseCapture();
             showTimer.Start(100);
             break;
+        case WM_DPICHANGED:
+            // Follow Windows' suggested rect when the window moves between
+            // monitors with different scaling factors.
+            {
+                const RECT *suggested = (const RECT *)lParam;
+                SetWindowPos(hWnd, NULL, suggested->left, suggested->top,
+                        suggested->right - suggested->left,
+                        suggested->bottom - suggested->top,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            break;
         default:
             return DefWindowProc(hWnd, message, wParam, lParam);
     }
