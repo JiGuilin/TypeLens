@@ -10,6 +10,21 @@ packaging/winget/manifests/t/TypeLens/TypeLens/3.0.1/
   TypeLens.TypeLens.locale.zh-CN.yaml     中文语言
 ```
 
+## 发版时自动生成
+
+`release` 工作流在构建完成后会自动调用 `new-manifest.ps1`，用 CI 刚构建的安装包生成当前版本的
+4 个清单，并打包成 Release 资产 `TypeLens-Winget-<版本>.zip`。压缩包内部保持
+`manifests/t/TypeLens/TypeLens/<版本>/` 的目录结构，解压后直接复制进 `microsoft/winget-pkgs` 即可提 PR。
+
+本地手动生成（补发、排查用）：
+
+```
+packaging\winget\new-manifest.ps1 -Version 3.0.1 -Validate
+```
+
+注意：脚本计算的是**本机安装包**的 SHA256。如果本机重新构建过安装包，哈希会和 Release 里的
+资产不一致，这种清单不能直接提 PR。需要时把 `-SetupPath` 指向从 Release 下载的官方安装包。
+
 ## 校验
 
 ```
@@ -35,10 +50,11 @@ winget show --manifest packaging\winget\manifests\t\TypeLens\TypeLens\3.0.1
 
 ## 发布新版本
 
-1. 新建目录 `manifests/t/TypeLens/TypeLens/<新版本>/`
+1. 新建目录 `manifests/t/TypeLens/TypeLens/<新版本>/`（或直接用 CI 生成的 `TypeLens-Winget-<版本>.zip`）
 2. 更新：`PackageVersion`、`InstallerUrl`、`InstallerSha256`、`ReleaseDate`、`AppsAndFeaturesEntries`、`ReleaseNotesUrl`
 3. SHA256 从 Release 页面的 `SHA256SUMS.txt` 读取
 4. 重新跑 `winget validate`，然后按上面的流程提 PR（更新版本用 `Update: TypeLens.TypeLens version <新版本>`）
+5. 本地重新生成可以执行 `packaging\winget\new-manifest.ps1 -Version <新版本> -Validate`
 
 ## 说明
 

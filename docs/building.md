@@ -68,10 +68,12 @@ git push origin v3.0.0
 
 工作流会：
 
-1. 校验 tag 与 `installer/typelens.iss` 的 `MyAppVersion`、`typelens.exe` 的 FileVersion 一致
+1. 校验 tag 与 `typelens_version.h`、`typelens.exe` 的 FileVersion 一致
 2. 构建 Release 与安装包
-3. 打包便携版 zip（`typelens.exe` + `sound`）
-4. 创建 GitHub Release，上传 setup 与 zip
+3. 打包便携版 zip（`typelens.exe` + `sound` + `LICENSE` + `README.txt`）
+4. 用刚构建的安装包生成 winget 清单，打包为 `TypeLens-Winget-<版本>.zip`
+5. 生成 `SHA256SUMS.txt`
+6. 创建 GitHub Release，上传全部资产
 
 发布说明优先使用 `docs/release-notes/<tag>.md`，不存在时由 GitHub 自动生成。tag 带 `-`（如 `v3.1.0-beta`）时自动标记为预发布。
 
