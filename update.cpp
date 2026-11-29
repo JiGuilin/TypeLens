@@ -360,6 +360,9 @@ static DWORD WINAPI checkThread(LPVOID) {
         writeSetting(L"updateLastCheck", gLastCheck);
     }
     InterlockedExchange(&gChecking, 0);
+    if(gNotifyWnd) {
+        PostMessageW(gNotifyWnd, WM_APP_UPDATE_STATE, 0, 0);
+    }
 
     if(ok && cmp > 0) {
         BOOL notify = gManualCheck || gAutoUpdate;
@@ -383,6 +386,9 @@ BOOL updateCheckAsync(BOOL manual) {
     gLastError[0] = L'\0';
     LeaveCriticalSection(&gLock);
 
+    if(gNotifyWnd) {
+        PostMessageW(gNotifyWnd, WM_APP_UPDATE_STATE, 0, 0);
+    }
     HANDLE h = CreateThread(NULL, 0, checkThread, NULL, 0, NULL);
     if(!h) {
         InterlockedExchange(&gChecking, 0);

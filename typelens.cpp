@@ -494,6 +494,7 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 #define WM_APP_TICKER_TICK  (WM_APP + 1)
 #define WM_APP_PREVIEW_TICK (WM_APP + 2)
 #define WM_APP_SHOW_SETTINGS (WM_APP + 3)
+#define WM_APP_LANG_RESTART  (WM_APP + 4)
 
 // --- tray lock indicators ------------------------------------------------
 // Optional extra notification icons that mirror the NumLock / CapsLock LED
@@ -3380,6 +3381,10 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     return TRUE;
             }
             break;
+        case WM_APP_LANG_RESTART:
+            MessageBoxW(hwndDlg, T(L"语言将在重启 TypeLens 后生效。"),
+                    L"TypeLens", MB_OK | MB_ICONINFORMATION);
+            return TRUE;
         case WM_CLOSE:
             ShowWindow(hwndDlg, SW_HIDE);
             previewTimer.Stop();
@@ -4783,6 +4788,10 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 drawStatsHeatmap((LPDRAWITEMSTRUCT)lParam);
             }
             return TRUE;
+        case WM_APP_LANG_RESTART:
+            MessageBoxW(hwndDlg, T(L"语言将在重启 TypeLens 后生效。"),
+                    L"TypeLens", MB_OK | MB_ICONINFORMATION);
+            return TRUE;
         case WM_CLOSE:
             ShowWindow(hwndDlg, SW_HIDE);
             return TRUE;
@@ -4800,6 +4809,7 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
 static HFONT gAboutTitleFont = NULL;
 static HICON gAboutIcon = NULL;
 static BOOL gAboutOpen = FALSE;
+static HWND gAboutDlg = NULL;
 
 static void getAppVersion(LPWSTR buf, int cch) {
     wcscpy_s(buf, cch, L"" TYPELENS_VERSION_STRING);
@@ -4850,8 +4860,11 @@ static void refreshAboutUpdate(HWND hwndDlg) {
             break;
     }
     SetDlgItemText(hwndDlg, IDC_ABOUT_UPDATE_STATUS, text);
-    ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL),
-            state == UPDATE_STATE_AVAILABLE ? SW_SHOW : SW_HIDE);
+    HWND install = GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL);
+    BOOL wantInstall = (state == UPDATE_STATE_AVAILABLE);
+    if(IsWindowVisible(install) != wantInstall) {
+        ShowWindow(install, wantInstall ? SW_SHOW : SW_HIDE);
+    }
 }
 
 // Downloads the installer and restarts into it. Portable copies are pointed
@@ -4887,6 +4900,7 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
         case WM_INITDIALOG:
             {
                 gAboutOpen = TRUE;
+                gAboutDlg = hwndDlg;
                 setDialogIcon(hwndDlg);
                 HICON icon = (HICON)LoadImageW(hInstance, MAKEINTRESOURCE(IDI_ICON1),
                         IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
@@ -4936,7 +4950,6 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 ComboBox_AddString(hLang, L"English");
                 ComboBox_SetCurSel(hLang, langGetSetting());
                 ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL), SW_HIDE);
-                SetTimer(hwndDlg, 1, 250, NULL);
                 refreshAboutUpdate(hwndDlg);
 
                 RECT rt;
@@ -4951,12 +4964,6 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             return TRUE;
-        case WM_TIMER:
-            if(wParam == 1) {
-                refreshAboutUpdate(hwndDlg);
-                return TRUE;
-            }
-            break;
         case WM_COMMAND:
             switch(LOWORD(wParam)) {
                 case IDC_ABOUT_CHECKUPDATE:
@@ -4996,8 +5003,10 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     if(HIWORD(wParam) == CBN_SELCHANGE) {
                         int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ABOUT_LANGUAGE));
                         langSetSetting(sel);
-                        MessageBoxW(hwndDlg, T(L"语言将在重启 TypeLens 后生效。"),
-                                L"TypeLens", MB_OK | MB_ICONINFORMATION);
+                        // Do not open a message box from inside CBN_SELCHANGE:
+                        // the combo is still finishing its notification and the
+                        // dropdown can stay stuck. Post instead.
+                        PostMessageW(hwndDlg, WM_APP_LANG_RESTART, 0, 0);
                     }
                     return TRUE;
                 case IDOK:
@@ -5006,12 +5015,16 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     return TRUE;
             }
             break;
+        case WM_APP_LANG_RESTART:
+            MessageBoxW(hwndDlg, T(L"语言将在重启 TypeLens 后生效。"),
+                    L"TypeLens", MB_OK | MB_ICONINFORMATION);
+            return TRUE;
         case WM_CLOSE:
             EndDialog(hwndDlg, IDCANCEL);
             return TRUE;
         case WM_DESTROY:
             gAboutOpen = FALSE;
-            KillTimer(hwndDlg, 1);
+            gAboutDlg = NULL;
             // If auto-update is on and a newer release was found while the
             // dialog was open, hand it back to the main window now that the
             // dialog is gone.
@@ -5061,6 +5074,11 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
         case WM_APP_SHOW_SETTINGS:
             showSettingsDialog();
             break;
+        case WM_APP_UPDATE_STATE:
+            if(gAboutDlg) {
+                refreshAboutUpdate(gAboutDlg);
+            }
+            return 0;
         case WM_APP_UPDATE_AVAILABLE:
             {
                 if(gAboutOpen) {

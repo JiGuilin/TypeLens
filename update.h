@@ -3,6 +3,8 @@
 
 // Sent to the main window when a check finds a newer release.
 #define WM_APP_UPDATE_AVAILABLE (WM_APP + 21)
+// Sent to the main window whenever the check state changes (any window).
+#define WM_APP_UPDATE_STATE (WM_APP + 22)
 
 enum {
     UPDATE_STATE_IDLE = 0,
