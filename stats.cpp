@@ -1,4 +1,4 @@
-﻿#define _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
 #include "stats.h"
 
 #include <stdio.h>
@@ -92,6 +92,34 @@ static int shiftDate(int key, int days) {
         return key;
     }
     return dateKey(out);
+}
+
+// Inclusive first/last day keys covered by a statistics range. The local
+// midnight of "today" is the upper bound, week starts on Monday and the month
+// starts on the 1st, matching what the statistics window aggregates.
+static void rangeBounds(int range, int *first, int *last) {
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    int today = dateKey(now);
+
+    if(range == STATS_RANGE_ALL) {
+        *first = 0;
+        *last = 0x7FFFFFFF;
+        return;
+    }
+    if(range == STATS_RANGE_WEEK) {
+        int daysSinceMonday = (now.wDayOfWeek == 0) ? 6 : now.wDayOfWeek - 1;
+        *first = shiftDate(today, -daysSinceMonday);
+    } else if(range == STATS_RANGE_MONTH) {
+        *first = (int)now.wYear * 10000 + (int)now.wMonth * 100 + 1;
+    } else {
+        *first = today;
+    }
+    *last = today;
+}
+
+static BOOL dayInRange(int key, int first, int last) {
+    return key >= first && key <= last;
 }
 
 static BOOL canWrite(LPCWSTR path) {
@@ -540,26 +568,11 @@ static void commitClearedDays() {
 }
 
 void statsClearRange(int range) {
-    SYSTEMTIME now;
-    GetLocalTime(&now);
-    int today = dateKey(now);
-    int daysSinceMonday = (now.wDayOfWeek == 0) ? 6 : now.wDayOfWeek - 1;
-    int weekStart = shiftDate(today, -daysSinceMonday);
-    int monthStart = (int)now.wYear * 10000 + (int)now.wMonth * 100 + 1;
+    int first = 0, last = 0;
+    rangeBounds(range, &first, &last);
 
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
-        int date = it->first;
-        BOOL in = FALSE;
-        if(range == STATS_RANGE_TODAY) {
-            in = (date == today);
-        } else if(range == STATS_RANGE_WEEK) {
-            in = (date >= weekStart && date <= today);
-        } else if(range == STATS_RANGE_MONTH) {
-            in = (date >= monthStart && date <= today);
-        } else {
-            in = TRUE;
-        }
-        if(in) {
+        if(dayInRange(it->first, first, last)) {
             it = gDays.erase(it);
         } else {
             ++it;
@@ -643,28 +656,13 @@ void statsClear() {
 
 void statsSnapshot(int range, StatsSnapshot *out) {
     memset(out, 0, sizeof(*out));
-    SYSTEMTIME now;
-    GetLocalTime(&now);
-    int today = dateKey(now);
-    int daysSinceMonday = (now.wDayOfWeek == 0) ? 6 : now.wDayOfWeek - 1;
-    int weekStart = shiftDate(today, -daysSinceMonday);
-    int monthStart = (int)now.wYear * 10000 + (int)now.wMonth * 100 + 1;
+    int first = 0, last = 0;
+    rangeBounds(range, &first, &last);
 
     std::map<std::wstring, AppStat> apps;
     std::map<std::wstring, DWORD> combos;
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
-        int date = it->first;
-        BOOL in = FALSE;
-        if(range == STATS_RANGE_TODAY) {
-            in = (date == today);
-        } else if(range == STATS_RANGE_WEEK) {
-            in = (date >= weekStart && date <= today);
-        } else if(range == STATS_RANGE_MONTH) {
-            in = (date >= monthStart && date <= today);
-        } else {
-            in = TRUE;
-        }
-        if(!in) {
+        if(!dayInRange(it->first, first, last)) {
             continue;
         }
         DayStat &day = it->second;
@@ -734,7 +732,32 @@ void statsSnapshot(int range, StatsSnapshot *out) {
     out->comboCount = cn;
 }
 
+// Spreadsheet programs treat fields starting with =, +, -, @ or a control
+// character as formulas. Prefix such values with an apostrophe so a process
+// name can never turn into a formula when the CSV is opened in Excel.
+static BOOL csvNeedsEscape(LPCWSTR s) {
+    if(s == NULL || s[0] == L'\0') {
+        return FALSE;
+    }
+    switch(s[0]) {
+        case L'=':
+        case L'+':
+        case L'-':
+        case L'@':
+        case L'\t':
+        case L'\r':
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 static void csvField(LPCWSTR in, LPWSTR out, int cch) {
+    WCHAR guarded[512];
+    if(csvNeedsEscape(in)) {
+        swprintf_s(guarded, L"'%s", in);
+        in = guarded;
+    }
     BOOL quote = (wcschr(in, L',') || wcschr(in, L'"')
             || wcschr(in, L'\n') || wcschr(in, L'\r'));
     if(!quote) {
@@ -774,7 +797,9 @@ static double wpmFor(DWORD keys, DWORD activeMs) {
     return (keys / 5.0) / (activeMs / 60000.0);
 }
 
-BOOL statsExportCsv(LPCWSTR basePath) {
+BOOL statsExportCsv(LPCWSTR basePath, int range) {
+    int first = 0, last = 0;
+    rangeBounds(range, &first, &last);
     WCHAR base[MAX_PATH];
     wcsncpy_s(base, basePath, _TRUNCATE);
     size_t len = wcslen(base);
@@ -794,6 +819,9 @@ BOOL statsExportCsv(LPCWSTR basePath) {
     fwrite(bom, 1, 3, fd);
     writeUtf8(fd, L"date,keys,mouse,wheel,active_seconds,wpm\r\n");
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+        if(!dayInRange(it->first, first, last)) {
+            continue;
+        }
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;
@@ -812,6 +840,9 @@ BOOL statsExportCsv(LPCWSTR basePath) {
     fwrite(bom, 1, 3, fk);
     writeUtf8(fk, L"date,vk,key,count\r\n");
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+        if(!dayInRange(it->first, first, last)) {
+            continue;
+        }
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;
@@ -837,6 +868,9 @@ BOOL statsExportCsv(LPCWSTR basePath) {
     fwrite(bom, 1, 3, fc);
     writeUtf8(fc, L"date,combo,count\r\n");
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+        if(!dayInRange(it->first, first, last)) {
+            continue;
+        }
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;
@@ -858,6 +892,9 @@ BOOL statsExportCsv(LPCWSTR basePath) {
     fwrite(bom, 1, 3, fa);
     writeUtf8(fa, L"date,app,keys,mouse,wheel,active_seconds,wpm\r\n");
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+        if(!dayInRange(it->first, first, last)) {
+            continue;
+        }
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;

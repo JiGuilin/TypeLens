@@ -50,7 +50,7 @@ int statsMonthsAgoDate(int months);
 void statsSetRetentionMonths(int months);
 int statsGetRetentionMonths();
 void statsApplyRetention();
-BOOL statsExportCsv(LPCWSTR basePath);
+BOOL statsExportCsv(LPCWSTR basePath, int range);
 BOOL statsGetEnabled();
 void statsSetEnabled(BOOL enabled);
 BOOL statsGetByApp();

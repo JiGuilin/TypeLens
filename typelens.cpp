@@ -4197,7 +4197,28 @@ static void showStatsDialog() {
 }
 
 static void exportStatsCsv(HWND hwndDlg) {
-    WCHAR file[MAX_PATH] = L"typelens_stats.csv";
+    static const WCHAR *rangeNames[STATS_RANGE_ALL + 1] = {
+        L"今日", L"本周", L"本月", L"全部"
+    };
+    static const WCHAR *rangeKeys[STATS_RANGE_ALL + 1] = {
+        L"today", L"week", L"month", L"all"
+    };
+
+    int range = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_STATS_RANGE));
+    if(range < 0 || range > STATS_RANGE_ALL) {
+        range = STATS_RANGE_ALL;
+    }
+    // The checkbox exports the full history regardless of the selected range.
+    if(IsDlgButtonChecked(hwndDlg, IDC_STATS_EXPORT_ALL) == BST_CHECKED) {
+        range = STATS_RANGE_ALL;
+    }
+
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    WCHAR file[MAX_PATH];
+    swprintf_s(file, L"typelens_stats-%s-%04d-%02d-%02d.csv",
+            rangeKeys[range], st.wYear, st.wMonth, st.wDay);
+
     OPENFILENAMEW ofn;
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
@@ -4208,8 +4229,11 @@ static void exportStatsCsv(HWND hwndDlg) {
     ofn.lpstrDefExt = L"csv";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if(GetSaveFileNameW(&ofn)) {
-        if(statsExportCsv(file)) {
-            MessageBox(hwndDlg, L"已导出 CSV 文件（含快捷键统计）。", L"TypeLens 统计",
+        if(statsExportCsv(file, range)) {
+            WCHAR msg[256];
+            swprintf_s(msg, L"已导出「%s」数据，共 4 个文件："
+                    L"daily / keys / combos / apps。", rangeNames[range]);
+            MessageBox(hwndDlg, msg, L"TypeLens 统计",
                     MB_OK | MB_ICONINFORMATION);
         } else {
             MessageBox(hwndDlg, L"导出失败，请检查目标目录是否可写。", L"TypeLens 统计",

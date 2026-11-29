@@ -125,18 +125,19 @@ C	2026-11-29	Ctrl+C	12
 
 ## 八、CSV 导出
 
-点击统计窗口的“导出 CSV”，默认文件名为 `typelens_stats.csv`，实际会生成 4 个文件：
+点击统计窗口的“导出 CSV”，导出范围默认跟随界面所选范围（今日/本周/本月/全部），默认文件名带范围与日期，例如 `typelens_stats-today-2026-11-29.csv`。每次导出都会生成 4 个文件：
 
-| 文件 | 字段 |
+| 文件（base 为导出文件名去掉 .csv 后的部分） | 字段 |
 | --- | --- |
-| `typelens_stats_daily.csv` | `date,keys,mouse,wheel,active_seconds,wpm` |
-| `typelens_stats_keys.csv` | `date,vk,key,count` |
-| `typelens_stats_combos.csv` | `date,combo,count` |
-| `typelens_stats_apps.csv` | `date,app,keys,mouse,wheel,active_seconds,wpm` |
+| `base_daily.csv` | `date,keys,mouse,wheel,active_seconds,wpm` |
+| `base_keys.csv` | `date,vk,key,count` |
+| `base_combos.csv` | `date,combo,count` |
+| `base_apps.csv` | `date,app,keys,mouse,wheel,active_seconds,wpm` |
 
 * 编码 UTF-8 带 BOM，换行 CRLF，Excel 直接双击打开不会乱码
 * 含逗号或引号的字段（应用名、组合名）按 CSV 规则加引号转义
-* 导出的是**全部历史数据**，不受界面所选范围影响
+* 勾选统计窗口左下角的「导出全部数据（不受范围限制）」时，导出全部历史
+* 以 = 、+ 、- 、@ 开头的字段会加一个单引号前缀，避免被 Excel 当成公式执行
 
 ## 九、隐私与注意事项
 
