@@ -6,7 +6,7 @@ rem  Requires: Inno Setup 6 or 7
 rem            https://jrsoftware.org/isdl.php
 rem  Usage   : build-installer.bat [ISCC.exe path]
 rem            Set the ISCC environment variable to use a specific compiler.
-rem  Output  : ..\Release\TypeLens-Setup-3.0.0.exe
+rem  Output  : ..\Release\TypeLens-Setup-<version>.exe
 rem ============================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -63,8 +63,10 @@ if errorlevel 1 (
 )
 
 echo.
+set "APPVER=unknown"
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item '..\Release\typelens.exe').VersionInfo.FileVersion"`) do set "APPVER=%%v"
 echo [OK] Installer created:
-echo      "%~dp0..\Release\TypeLens-Setup-3.0.0.exe"
+echo      "%~dp0..\Release\TypeLens-Setup-!APPVER!.exe"
 endlocal
 exit /b 0
 
