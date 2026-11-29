@@ -2791,9 +2791,9 @@ void renderSettingsData(HWND hwndDlg) {
     CheckDlgButton(hwndDlg, IDC_SHOWKEYS, displayEnabled ? BST_CHECKED : BST_UNCHECKED);
     {
         WCHAR info[512];
-        LPCWSTR path = statsDataPath();
-        if(path && path[0]) {
-            swprintf_s(info, L"数据文件：%s", path);
+        LPCWSTR dir = statsDataPath();
+        if(dir && dir[0]) {
+            swprintf_s(info, L"数据目录：%s（按月分片保存）", dir);
         } else {
             wcscpy_s(info, L"数据文件不可写，统计数据只在本次运行中保留。");
         }

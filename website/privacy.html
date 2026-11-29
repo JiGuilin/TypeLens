@@ -30,7 +30,7 @@
       <h1>隐私政策</h1>
       <p class="lead" lang="en">
         <strong>English summary:</strong> TypeLens contains no network code, telemetry, or accounts.
-        All statistics are stored locally in <code>typelens.stats</code> next to the executable, or in
+        All statistics are stored locally in monthly files <code>typelens.YYYY-MM.stats</code> next to the executable, or in
         <code>%APPDATA%\TypeLens</code> if that directory is not writable. Typed text, key order, window
         titles and clipboard contents are never recorded. Delete the statistics file or use the clear
         options in the statistics window to remove your data.
@@ -63,12 +63,12 @@
       <h3>文件位置</h3>
       <ul>
         <li>
-          统计数据：程序目录下的 <code>typelens.stats</code>。安装版通常位于
+          统计数据：程序目录下按月的 <code>typelens.YYYY-MM.stats</code>。安装版通常位于
           <code>%LOCALAPPDATA%\Programs\TypeLens\</code>；便携版位于解压后的目录。
         </li>
         <li>
           回退位置：如果程序目录不可写，统计数据保存到
-          <code>%APPDATA%\TypeLens\typelens.stats</code>。
+          <code>%APPDATA%\TypeLens\typelens.YYYY-MM.stats</code>。
         </li>
         <li>
           配置文件：程序目录下的 <code>typelens.ini</code>，保存外观、快捷键、音效与统计等设置。
@@ -105,7 +105,7 @@
       </ul>
       <p>
         手动清理会立即写回磁盘，且不可撤销。也可以直接关闭 TypeLens，删除
-        <code>typelens.stats</code> 文件；删除该文件等同于清空全部统计。
+        所有 <code>typelens.YYYY-MM.stats</code> 文件；删除这些文件等同于清空全部统计。
         卸载时默认保留该文件，如需彻底删除，请在卸载程序中选择一并删除，或在卸载后手动删除。
       </p>
 

@@ -1,4 +1,4 @@
-// Copyright © 2014 Brook Hong. All Rights Reserved.
+﻿// Copyright © 2014 Brook Hong. All Rights Reserved.
 //
 
 #ifndef _KEYCAST_H

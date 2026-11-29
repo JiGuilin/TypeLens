@@ -106,7 +106,7 @@
 
 | 文件 | 位置 |
 | --- | --- |
-| 统计数据 typelens.stats | 程序目录（不可写时回退到 %APPDATA%\TypeLens） |
+| 统计数据 | 程序目录，按月分片（typelens.YYYY-MM.stats）；不可写时回退到 %APPDATA%\TypeLens |
 | 配置文件 typelens.ini | 程序目录 |
 
 不会记录：注入事件（自动化、远程输入）、按住不放的自动重复、输入内容与顺序、窗口标题或任何文本内容。

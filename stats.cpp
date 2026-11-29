@@ -1,4 +1,4 @@
-#define _CRT_SECURE_NO_WARNINGS
+﻿#define _CRT_SECURE_NO_WARNINGS
 #include "stats.h"
 
 #include <stdio.h>
@@ -7,6 +7,7 @@
 #include <psapi.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,11 @@ struct DayStat {
 };
 
 static std::map<int, DayStat> gDays;
-static WCHAR gStatsFile[MAX_PATH] = L"";
+// Statistics live in monthly shards: typelens.YYYY-MM.stats. Only the months in
+// gDirtyMonths are rewritten when flushing, so a year of history never causes a
+// full-file rewrite.
+static WCHAR gDataDir[MAX_PATH] = L"";
+static std::set<int> gDirtyMonths;
 static BOOL gDirty = FALSE;
 static DWORD gLastFlush = 0;
 static BOOL gEnabled = TRUE;
@@ -122,9 +127,10 @@ static BOOL dayInRange(int key, int first, int last) {
     return key >= first && key <= last;
 }
 
-static BOOL canWrite(LPCWSTR path) {
+// Probes a directory by creating and removing a temporary file inside it.
+static BOOL canWriteDir(LPCWSTR dir) {
     WCHAR tmp[MAX_PATH];
-    swprintf_s(tmp, L"%s.probe", path);
+    swprintf_s(tmp, MAX_PATH, L"%s\\typelens.probe", dir);
     FILE *f = _wfopen(tmp, L"w");
     if(!f) {
         return FALSE;
@@ -146,6 +152,7 @@ static DayStat& currentDay() {
         gLastKeyTick = 0;
         statsApplyRetention();
     }
+    gDirtyMonths.insert(d / 100);
     return gDays[d];
 }
 
@@ -365,19 +372,22 @@ void statsOnMouse(int action) {
     gDirty = TRUE;
 }
 
-static void loadStats() {
-    if(!gStatsFile[0]) {
-        return;
+// Parses one statistics file into gDays. Returns the number of day records
+// read so callers can tell an empty or corrupt file from a usable one.
+static int loadStatsFile(LPCWSTR path) {
+    if(!path || !path[0]) {
+        return 0;
     }
     WIN32_FILE_ATTRIBUTE_DATA fad;
-    if(GetFileAttributesExW(gStatsFile, GetFileExInfoStandard, &fad)
+    if(GetFileAttributesExW(path, GetFileExInfoStandard, &fad)
             && fad.nFileSizeHigh == 0 && fad.nFileSizeLow == 0) {
-        return;
+        return 0;
     }
-    FILE *f = _wfopen(gStatsFile, L"r, ccs=UTF-16LE");
+    FILE *f = _wfopen(path, L"r, ccs=UTF-16LE");
     if(!f) {
-        return;
+        return 0;
     }
+    int days = 0;
     WCHAR line[2048];
     while(fgetws(line, 2048, f)) {
         size_t n = wcslen(line);
@@ -403,6 +413,7 @@ static void loadStats() {
         DayStat &day = gDays[date];
         WCHAR* p = NULL;
         if(type[0] == L'D') {
+            days++;
             p = wcstok_s(NULL, L"\t", &ctx); if(p) day.keys = (DWORD)wcstoul(p, NULL, 10);
             p = wcstok_s(NULL, L"\t", &ctx); if(p) day.mouse = (DWORD)wcstoul(p, NULL, 10);
             p = wcstok_s(NULL, L"\t", &ctx); if(p) day.wheel = (DWORD)wcstoul(p, NULL, 10);
@@ -440,56 +451,143 @@ static void loadStats() {
             }
         }
     }
+
     fclose(f);
-    gDirty = FALSE;
+    return days;
 }
 
-BOOL statsInit(LPCWSTR iniPath) {
-    gStatsFile[0] = L'\0';
-    if(iniPath && iniPath[0]) {
-        wcscpy_s(gStatsFile, iniPath);
-        WCHAR* slash = wcsrchr(gStatsFile, L'\\');
-        WCHAR* dot = wcsrchr(gStatsFile, L'.');
-        if(dot && (!slash || dot > slash)) {
-            *dot = L'\0';
-        }
-        wcscat_s(gStatsFile, L".stats");
-        if(!canWrite(gStatsFile)) {
-            gStatsFile[0] = L'\0';
+static int parseShardMonth(LPCWSTR name) {
+    // typelens.YYYY-MM.stats
+    static const WCHAR prefix[] = L"typelens.";
+    if(_wcsnicmp(name, prefix, 9) != 0) {
+        return 0;
+    }
+    const WCHAR* p = name + 9;
+    for(int i = 0; i < 4; i++) {
+        if(p[i] < L'0' || p[i] > L'9') {
+            return 0;
         }
     }
-    if(!gStatsFile[0]) {
+    if(p[4] != L'-' || p[5] < L'0' || p[5] > L'9' || p[6] < L'0' || p[6] > L'9') {
+        return 0;
+    }
+    if(_wcsicmp(p + 7, L".stats") != 0) {
+        return 0;
+    }
+    int year = (p[0] - L'0') * 1000 + (p[1] - L'0') * 100
+            + (p[2] - L'0') * 10 + (p[3] - L'0');
+    int month = (p[5] - L'0') * 10 + (p[6] - L'0');
+    if(month < 1 || month > 12) {
+        return 0;
+    }
+    return year * 100 + month;
+}
+
+static void shardPath(int month, LPWSTR buf, int cch) {
+    swprintf_s(buf, cch, L"%s\\typelens.%04d-%02d.stats",
+            gDataDir, month / 100, month % 100);
+}
+
+static void legacyPath(LPWSTR buf, int cch) {
+    swprintf_s(buf, cch, L"%s\\typelens.stats", gDataDir);
+}
+
+static void loadAllShards() {
+    WCHAR pattern[MAX_PATH];
+    swprintf_s(pattern, MAX_PATH, L"%s\\typelens.*.stats", gDataDir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if(h == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    do {
+        if(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            continue;
+        }
+        if(parseShardMonth(fd.cFileName) == 0) {
+            continue;
+        }
+        WCHAR path[MAX_PATH];
+        swprintf_s(path, MAX_PATH, L"%s\\%s", gDataDir, fd.cFileName);
+        loadStatsFile(path);
+    } while(FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// Older builds stored everything in a single typelens.stats file. Import it
+// once, write monthly shards and keep the original next to them as .bak.
+static void migrateLegacy() {
+    WCHAR legacy[MAX_PATH];
+    legacyPath(legacy, MAX_PATH);
+    if(GetFileAttributesW(legacy) == INVALID_FILE_ATTRIBUTES) {
+        return;
+    }
+    if(loadStatsFile(legacy) <= 0) {
+        return;
+    }
+    for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+        gDirtyMonths.insert(it->first / 100);
+    }
+    flushStats();
+    WCHAR bak[MAX_PATH];
+    swprintf_s(bak, MAX_PATH, L"%s.bak", legacy);
+    MoveFileExW(legacy, bak, MOVEFILE_REPLACE_EXISTING);
+}
+BOOL statsInit(LPCWSTR iniPath) {
+    gDataDir[0] = L'\0';
+    gDays.clear();
+    gDirtyMonths.clear();
+    gDirty = FALSE;
+
+    if(iniPath && iniPath[0]) {
+        WCHAR dir[MAX_PATH];
+        wcscpy_s(dir, iniPath);
+        WCHAR* slash = wcsrchr(dir, L'\\');
+        if(slash) {
+            slash[1] = L'\0';
+        } else {
+            dir[0] = L'\0';
+        }
+        size_t n = wcslen(dir);
+        while(n > 3 && dir[n - 1] == L'\\') {
+            dir[--n] = L'\0';
+        }
+        if(dir[0] && canWriteDir(dir)) {
+            wcscpy_s(gDataDir, dir);
+        }
+    }
+    if(!gDataDir[0]) {
         WCHAR appData[MAX_PATH];
         if(GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
             WCHAR dir[MAX_PATH];
             swprintf_s(dir, L"%s\\TypeLens", appData);
             CreateDirectoryW(dir, NULL);
-            swprintf_s(gStatsFile, L"%s\\typelens.stats", dir);
-            if(!canWrite(gStatsFile)) {
-                gStatsFile[0] = L'\0';
+            if(canWriteDir(dir)) {
+                wcscpy_s(gDataDir, dir);
             }
         }
     }
-    if(gStatsFile[0]) {
-        loadStats();
+    if(gDataDir[0]) {
+        loadAllShards();
+        migrateLegacy();
         statsApplyRetention();
     }
     gLastFlush = GetTickCount();
-    return gStatsFile[0] != L'\0';
+    return gDataDir[0] != L'\0';
 }
-
-static void flushStats() {
-    if(!gDirty || !gStatsFile[0]) {
-        return;
-    }
+// Rewrites a single monthly shard; [begin, end) must all belong to `month`.
+static BOOL writeShard(int month, std::map<int, DayStat>::iterator begin,
+        std::map<int, DayStat>::iterator end) {
+    WCHAR path[MAX_PATH];
     WCHAR tmp[MAX_PATH];
-    swprintf_s(tmp, L"%s.tmp", gStatsFile);
+    shardPath(month, path, MAX_PATH);
+    swprintf_s(tmp, MAX_PATH, L"%s.tmp", path);
     FILE *f = _wfopen(tmp, L"w, ccs=UTF-16LE");
     if(!f) {
-        return;
+        return FALSE;
     }
     fwprintf(f, L"V\t1\n");
-    for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ++it) {
+    for(std::map<int, DayStat>::iterator it = begin; it != end; ++it) {
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;
@@ -518,17 +616,63 @@ static void flushStats() {
     }
     if(fclose(f) != 0) {
         DeleteFileW(tmp);
-        return;
+        return FALSE;
     }
-    if(!MoveFileExW(tmp, gStatsFile,
+    if(!MoveFileExW(tmp, path,
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tmp);
-        return;
+        return FALSE;
     }
-    gDirty = FALSE;
-    gLastFlush = GetTickCount();
+    return TRUE;
 }
 
+static void flushStats() {
+    if(gDirtyMonths.empty()) {
+        gDirty = FALSE;
+        return;
+    }
+    if(gDataDir[0] == L'\0') {
+        gDirtyMonths.clear();
+        gDirty = FALSE;
+        return;
+    }
+
+    std::set<int> monthsWithData;
+    BOOL ok = TRUE;
+    std::map<int, DayStat>::iterator it = gDays.begin();
+    while(it != gDays.end()) {
+        int month = it->first / 100;
+        std::map<int, DayStat>::iterator next = it;
+        while(next != gDays.end() && next->first / 100 == month) {
+            ++next;
+        }
+        monthsWithData.insert(month);
+        if(gDirtyMonths.count(month) && !writeShard(month, it, next)) {
+            ok = FALSE;
+        }
+        it = next;
+    }
+
+    // Dirty months that no longer hold any day lose their shard file.
+    for(std::set<int>::iterator m = gDirtyMonths.begin();
+            m != gDirtyMonths.end(); ++m) {
+        if(monthsWithData.count(*m)) {
+            continue;
+        }
+        WCHAR path[MAX_PATH];
+        WCHAR tmp[MAX_PATH];
+        shardPath(*m, path, MAX_PATH);
+        swprintf_s(tmp, MAX_PATH, L"%s.tmp", path);
+        DeleteFileW(tmp);
+        DeleteFileW(path);
+    }
+
+    if(ok) {
+        gDirtyMonths.clear();
+        gDirty = FALSE;
+    }
+    gLastFlush = GetTickCount();
+}
 void statsTick() {
     if(!gDirty) {
         return;
@@ -546,33 +690,21 @@ void statsTick() {
 void statsShutdown() {
     flushStats();
     gDays.clear();
-    gStatsFile[0] = L'\0';
+    gDirtyMonths.clear();
+    gDataDir[0] = L'\0';
 }
-
 static void commitClearedDays() {
-    if(gStatsFile[0]) {
-        WCHAR tmp[MAX_PATH];
-        swprintf_s(tmp, L"%s.tmp", gStatsFile);
-        if(gDays.empty()) {
-            DeleteFileW(gStatsFile);
-            DeleteFileW(tmp);
-            gDirty = FALSE;
-        } else {
-            gDirty = TRUE;
-            flushStats();
-        }
-    } else {
-        gDirty = FALSE;
-    }
+    gDirty = TRUE;
+    flushStats();
     gLastFlush = GetTickCount();
 }
-
 void statsClearRange(int range) {
     int first = 0, last = 0;
     rangeBounds(range, &first, &last);
 
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
         if(dayInRange(it->first, first, last)) {
+            gDirtyMonths.insert(it->first / 100);
             it = gDays.erase(it);
         } else {
             ++it;
@@ -591,6 +723,7 @@ void statsClearBefore(int cutoffDate) {
     BOOL changed = FALSE;
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
         if(it->first < cutoffDate) {
+            gDirtyMonths.insert(it->first / 100);
             it = gDays.erase(it);
             changed = TRUE;
         } else {
@@ -639,6 +772,7 @@ void statsApplyRetention() {
     BOOL changed = FALSE;
     for(std::map<int, DayStat>::iterator it = gDays.begin(); it != gDays.end(); ) {
         if(it->first < cutoff) {
+            gDirtyMonths.insert(it->first / 100);
             it = gDays.erase(it);
             changed = TRUE;
         } else {
@@ -929,8 +1063,9 @@ void statsSetByApp(BOOL enabled) {
     gByApp = enabled ? TRUE : FALSE;
 }
 
+// Directory that holds the monthly shards (typelens.YYYY-MM.stats).
 LPCWSTR statsDataPath() {
-    return gStatsFile;
+    return gDataDir;
 }
 
 // Formats the date span covered by a range, e.g. "2026-11-29" for today and

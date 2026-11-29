@@ -10,8 +10,8 @@
 
 三、数据位置
   配置：typelens.ini     与本文件同目录
-  统计：typelens.stats   与本文件同目录
-  如果程序目录不可写，统计会改存到 %APPDATA%\TypeLens\typelens.stats
+  统计：typelens.YYYY-MM.stats   与本文件同目录（按月分片）
+  如果程序目录不可写，统计会改存到 %APPDATA%\TypeLens\typelens.YYYY-MM.stats
 
 四、卸载
   便携版直接删除整个文件夹即可，配置与统计会一并删除。
@@ -27,5 +27,5 @@
 English
 TypeLens is portable: double-click typelens.exe, keep the sound folder next to it.
 Ctrl+Alt+B toggles the on-screen display. Settings and statistics are stored in
-typelens.ini and typelens.stats next to the exe. To uninstall, delete this folder.
+typelens.ini and typelens.YYYY-MM.stats next to the exe. To uninstall, delete this folder.
 Licensed under the MIT License, see LICENSE. Based on KeyCastOW by Brook Hong.

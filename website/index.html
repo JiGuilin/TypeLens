@@ -145,8 +145,8 @@
 
         <div class="privacy-box">
           <p>
-            统计数据保存在程序目录的 <code>typelens.stats</code>；如果程序目录不可写，则回退到
-            <code>%APPDATA%\TypeLens\typelens.stats</code>。按键只按虚拟键码计数，应用只记录前台进程名。
+            统计数据以月度文件保存在程序目录（<code>typelens.YYYY-MM.stats</code>）；如果程序目录不可写，则回退到
+            <code>%APPDATA%\TypeLens</code>。按键只按虚拟键码计数，应用只记录前台进程名。
           </p>
           <p><strong>不会记录：</strong></p>
           <ul>
@@ -156,7 +156,7 @@
             <li>按住不放产生的自动重复</li>
           </ul>
           <p>
-            关闭「启用统计」后不再写入新数据，已有数据保留。删除 <code>typelens.stats</code>
+            关闭「启用统计」后不再写入新数据，已有数据保留。删除这些统计文件
             或在统计窗口执行清理，即可删除本机记录。
           </p>
           <p>
