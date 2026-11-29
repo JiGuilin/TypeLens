@@ -4565,30 +4565,37 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
             {
                 LPNMHDR hdr = (LPNMHDR)lParam;
                 if(hdr && hdr->code == LVN_COLUMNCLICK) {
-                    // This SDK does not declare NMLVHEADER, but the
-                    // notification layout is NMHDR followed by the column.
+                    // The list view delivers an NMLISTVIEW here: iItem is -1
+                    // for a header click and iSubItem is the clicked column.
                     struct ColumnClickInfo {
                         NMHDR hdr;
-                        int iColumn;
+                        int iItem;
+                        int iSubItem;
                     };
                     ColumnClickInfo *info = (ColumnClickInfo *)lParam;
+                    int column = info->iSubItem;
+                    if(column < 0) {
+                        return TRUE;
+                    }
                     if(hdr->idFrom == IDC_STATS_TOPKEYS) {
-                        if(gKeySortCol == info->iColumn) {
+                        if(gKeySortCol == column) {
                             gKeySortAsc = !gKeySortAsc;
                         } else {
-                            gKeySortCol = info->iColumn;
-                            gKeySortAsc = 0;
+                            gKeySortCol = column;
+                            // Start name columns A-Z, numeric columns high-to-low.
+                            gKeySortAsc = (column == 0) ? 1 : 0;
                         }
                         gStatsForceRebuild = TRUE;
                         refreshStatsWindow();
                         setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_TOPKEYS),
                                 gKeySortCol, gKeySortAsc);
                     } else if(hdr->idFrom == IDC_STATS_APPS) {
-                        if(gAppSortCol == info->iColumn) {
+                        if(gAppSortCol == column) {
                             gAppSortAsc = !gAppSortAsc;
                         } else {
-                            gAppSortCol = info->iColumn;
-                            gAppSortAsc = 0;
+                            gAppSortCol = column;
+                            // Start name columns A-Z, numeric columns high-to-low.
+                            gAppSortAsc = (column == 0) ? 1 : 0;
                         }
                         gStatsForceRebuild = TRUE;
                         refreshStatsWindow();
