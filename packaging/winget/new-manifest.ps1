@@ -25,7 +25,7 @@
     生成后调用 winget validate 校验（本机需安装 winget）。
 
 .EXAMPLE
-    packaging\winget\new-manifest.ps1 -Version 3.0.2 -Validate
+    packaging\winget\new-manifest.ps1 -Version 3.0.3 -Validate
 #>
 [CmdletBinding()]
 param(

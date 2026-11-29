@@ -24,6 +24,14 @@ msbuild typelens.vcxproj /p:Configuration=Release /p:Platform=Win32
 
 输出：`Release\typelens.exe`（静态链接 C 运行库，不依赖 VC++ 运行库）。
 
+## 测试
+
+```
+tests\run-storage-test.bat
+```
+
+把 `tests\stats_storage_test.cpp` 和 `stats.cpp` 一起编译成控制台程序，覆盖月度分片读写、旧文件迁移、留存、清空、单日条目上限。CI 在每次构建后自动运行。
+
 ## 目录与文件
 
 | 文件 | 作用 |
@@ -38,6 +46,7 @@ msbuild typelens.vcxproj /p:Configuration=Release /p:Platform=Win32
 | `typelens.vcxproj` | MSBuild 项目（Win32） |
 | `build.bat` | 构建脚本 |
 | `installer/` | 安装脚本与 Inno Setup 脚本 |
+| `tests/` | 统计存储回归测试 |
 | `sound/` | 音效主题，随程序分发 |
 | `docs/` | 文档 |
 | `Release/` | 构建输出（未纳入版本控制） |

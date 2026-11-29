@@ -36,6 +36,55 @@ struct DayStat {
     }
 };
 
+// A day should never carry an unbounded number of app or shortcut entries: one
+// misbehaving program with changing names would otherwise bloat a shard.
+// Entries are ranked by activity and only the top ones are kept.
+static void trimDayStats(DayStat &day) {
+    if(day.apps.size() > STATS_DAY_MAX_APPS) {
+        std::vector<std::pair<DWORD, std::wstring> > ranked;
+        ranked.reserve(day.apps.size());
+        for(std::map<std::wstring, AppStat>::iterator it = day.apps.begin();
+                it != day.apps.end(); ++it) {
+            DWORD weight = it->second.keys + it->second.mouse + it->second.wheel;
+            ranked.push_back(std::make_pair(weight, it->first));
+        }
+        std::sort(ranked.begin(), ranked.end());
+        std::set<std::wstring> keep;
+        for(size_t i = ranked.size() - STATS_DAY_MAX_APPS; i < ranked.size(); i++) {
+            keep.insert(ranked[i].second);
+        }
+        for(std::map<std::wstring, AppStat>::iterator it = day.apps.begin();
+                it != day.apps.end(); ) {
+            if(keep.count(it->first)) {
+                ++it;
+            } else {
+                it = day.apps.erase(it);
+            }
+        }
+    }
+    if(day.combos.size() > STATS_DAY_MAX_COMBOS) {
+        std::vector<std::pair<DWORD, std::wstring> > ranked;
+        ranked.reserve(day.combos.size());
+        for(std::map<std::wstring, DWORD>::iterator it = day.combos.begin();
+                it != day.combos.end(); ++it) {
+            ranked.push_back(std::make_pair(it->second, it->first));
+        }
+        std::sort(ranked.begin(), ranked.end());
+        std::set<std::wstring> keep;
+        for(size_t i = ranked.size() - STATS_DAY_MAX_COMBOS; i < ranked.size(); i++) {
+            keep.insert(ranked[i].second);
+        }
+        for(std::map<std::wstring, DWORD>::iterator it = day.combos.begin();
+                it != day.combos.end(); ) {
+            if(keep.count(it->first)) {
+                ++it;
+            } else {
+                it = day.combos.erase(it);
+            }
+        }
+    }
+}
+
 static std::map<int, DayStat> gDays;
 // Statistics live in monthly shards: typelens.YYYY-MM.stats. Only the months in
 // gDirtyMonths are rewritten when flushing, so a year of history never causes a
@@ -44,6 +93,7 @@ static WCHAR gDataDir[MAX_PATH] = L"";
 static std::set<int> gDirtyMonths;
 static BOOL gDirty = FALSE;
 static DWORD gLastFlush = 0;
+static DWORD gLastChange = 0;
 static BOOL gEnabled = TRUE;
 static BOOL gByApp = TRUE;
 static int gRetentionMonths = 0;
@@ -53,6 +103,15 @@ static int gCurrentDate = 0;
 static WCHAR gAppName[64] = L"unknown";
 static HWND gAppWnd = NULL;
 static DWORD gAppTick = 0;
+
+// Key names are resolved once per virtual-key code. statsKeyName() is called
+// from the keyboard hook for every shortcut, so caching keeps MapVirtualKeyW()
+// and GetKeyNameTextW() off that path.
+struct KeyNameCacheEntry {
+    WCHAR name[64];
+    BOOL valid;
+};
+static KeyNameCacheEntry gKeyNames[256];
 
 static void flushStats();
 
@@ -288,6 +347,11 @@ static BOOL buildCombo(UINT vk, LPWSTR buf, int cch) {
     return TRUE;
 }
 
+static void markDirty() {
+    gDirty = TRUE;
+    gLastChange = GetTickCount();
+}
+
 void statsOnKey(UINT vk, BOOL up, BOOL injected) {
     if(vk > 255) {
         if(up) {
@@ -339,7 +403,7 @@ void statsOnKey(UINT vk, BOOL up, BOOL injected) {
             day.combos[combo]++;
         }
     }
-    gDirty = TRUE;
+    markDirty();
 }
 
 void statsOnMouse(int action) {
@@ -369,7 +433,7 @@ void statsOnMouse(int action) {
             }
         }
     }
-    gDirty = TRUE;
+    markDirty();
 }
 
 // Parses one statistics file into gDays. Returns the number of day records
@@ -538,6 +602,10 @@ BOOL statsInit(LPCWSTR iniPath) {
     gDays.clear();
     gDirtyMonths.clear();
     gDirty = FALSE;
+    gLastChange = 0;
+    gCurrentDate = 0;
+    gLastKeyTick = 0;
+    memset(gKeyDown, 0, sizeof(gKeyDown));
 
     if(iniPath && iniPath[0]) {
         WCHAR dir[MAX_PATH];
@@ -570,6 +638,10 @@ BOOL statsInit(LPCWSTR iniPath) {
     if(gDataDir[0]) {
         loadAllShards();
         migrateLegacy();
+        for(std::map<int, DayStat>::iterator it = gDays.begin();
+                it != gDays.end(); ++it) {
+            trimDayStats(it->second);
+        }
         statsApplyRetention();
     }
     gLastFlush = GetTickCount();
@@ -591,6 +663,7 @@ static BOOL writeShard(int month, std::map<int, DayStat>::iterator begin,
         WCHAR ds[16];
         dateString(it->first, ds, 16);
         DayStat &day = it->second;
+        trimDayStats(day);
         fwprintf(f, L"D\t%s\t%u\t%u\t%u\t%u\n", ds,
                 day.keys, day.mouse, day.wheel, day.activeMs);
         for(int vk = 0; vk < 256; vk++) {
@@ -673,6 +746,10 @@ static void flushStats() {
     }
     gLastFlush = GetTickCount();
 }
+
+// Flushes when the user has been idle for a short while, or every five minutes
+// when typing is continuous. Idle detection keeps the last few keystrokes at
+// risk for at most ~30 seconds while cutting steady-state disk writes.
 void statsTick() {
     if(!gDirty) {
         return;
@@ -682,7 +759,9 @@ void statsTick() {
         gLastFlush = now;
         return;
     }
-    if(now - gLastFlush >= 60000) {
+    DWORD sinceFlush = now - gLastFlush;
+    DWORD idle = now - gLastChange;
+    if(sinceFlush >= 300000 || (idle >= 30000 && sinceFlush >= 5000)) {
         flushStats();
     }
 }
@@ -1104,7 +1183,7 @@ void statsRangeLabel(int range, LPWSTR buf, int cch) {
     swprintf_s(buf, cch, L"%s ~ %s", s, t);
 }
 
-void statsKeyName(UINT vk, LPWSTR buf, int cch) {
+static void resolveKeyName(UINT vk, LPWSTR buf, int cch) {
     LPCWSTR name = NULL;
     switch(vk) {
         case VK_ESCAPE: name = L"Esc"; break;
@@ -1166,4 +1245,20 @@ void statsKeyName(UINT vk, LPWSTR buf, int cch) {
         return;
     }
     swprintf_s(buf, cch, L"VK 0x%02X", vk);
+}
+
+void statsKeyName(UINT vk, LPWSTR buf, int cch) {
+    if(cch <= 0) {
+        return;
+    }
+    if(vk < 256) {
+        KeyNameCacheEntry &e = gKeyNames[vk];
+        if(!e.valid) {
+            resolveKeyName(vk, e.name, 64);
+            e.valid = TRUE;
+        }
+        wcsncpy_s(buf, cch, e.name, _TRUNCATE);
+        return;
+    }
+    resolveKeyName(vk, buf, cch);
 }

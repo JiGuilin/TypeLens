@@ -11,6 +11,11 @@ enum {
 #define STATS_MAX_APPS 64
 #define STATS_MAX_COMBOS 128
 
+// Per-day entry caps for the stored data. A day keeps only its busiest apps
+// and shortcuts so a misbehaving process cannot bloat the statistics file.
+#define STATS_DAY_MAX_APPS 50
+#define STATS_DAY_MAX_COMBOS 100
+
 struct StatsAppEntry {
     WCHAR name[64];
     DWORD keys;

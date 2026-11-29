@@ -24,6 +24,10 @@ jobs:
         shell: cmd
         run: build.bat
 
+      - name: Storage tests
+        shell: cmd
+        run: tests\run-storage-test.bat
+
       - name: Show version info
         shell: pwsh
         run: |
