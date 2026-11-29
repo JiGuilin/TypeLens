@@ -498,6 +498,7 @@ static void syncKeyCap3DControl(HWND hwndDlg) {
 // state. They are drawn at the current small-icon size so they stay crisp on
 // high-DPI displays.
 static NOTIFYICONDATA nid; // main app icon
+static UINT gTaskbarCreatedMsg = 0; // broadcast by Explorer after a restart
 static HMENU hPopMenu = NULL;
 static NOTIFYICONDATA nidNum, nidCaps;
 static BOOL trayNumAdded = FALSE, trayCapsAdded = FALSE;
@@ -751,6 +752,19 @@ static void updateTrayLockIcons(BOOL force) {
     lastNumLock = num;
     lastCapsLock = caps;
     syncTrayMenuChecks();
+}
+
+// Re-creates the notification icons after Explorer restarts. The shell
+// broadcasts "TaskbarCreated" to every top-level window when the taskbar is
+// rebuilt; without re-adding, the icons stay gone.
+static void restoreTrayIcons() {
+    if(nid.hWnd) {
+        Shell_NotifyIcon(NIM_ADD, &nid);
+    }
+    // Force the lock indicators to be added again rather than modified.
+    trayNumAdded = FALSE;
+    trayCapsAdded = FALSE;
+    updateTrayLockIcons(TRUE);
 }
 
 static void removeTrayLockIcons() {
@@ -4724,6 +4738,13 @@ static void showAboutDialog() {
 LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT s_last_mouse;
 
+    // Explorer broadcasts this after a restart; the tray icon has to be
+    // registered again or it disappears for good.
+    if(gTaskbarCreatedMsg != 0 && message == gTaskbarCreatedMsg) {
+        restoreTrayIcons();
+        return 0;
+    }
+
     switch(message) {
         case WM_APP_TICKER_TICK:
             updateTrayLockIcons(FALSE);
@@ -4739,6 +4760,8 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
         // trayicon
         case WM_CREATE:
             {
+                gTaskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
                 memset( &nid, 0, sizeof( nid ) );
 
                 nid.cbSize              = sizeof( nid );
