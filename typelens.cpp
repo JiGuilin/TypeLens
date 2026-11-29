@@ -29,6 +29,7 @@ using namespace Gdiplus;
 #include <string>
 
 #include "resource.h"
+#include "lang.h"
 #include "stats.h"
 #include "update.h"
 #include "timer.h"
@@ -719,7 +720,7 @@ static void updateTrayLockIcons(BOOL force) {
                 nidNum.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_ICON1));
             }
             wcscpy_s(nidNum.szTip, _countof(nidNum.szTip),
-                    num ? L"小键盘灯：开" : L"小键盘灯：关");
+                    num ? T(L"小键盘灯：开") : T(L"小键盘灯：关"));
             BOOL ok = Shell_NotifyIcon(trayNumAdded ? NIM_MODIFY : NIM_ADD, &nidNum);
             trayNumAdded = ok ? TRUE : FALSE;
         }
@@ -741,7 +742,7 @@ static void updateTrayLockIcons(BOOL force) {
                 nidCaps.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_ICON1));
             }
             wcscpy_s(nidCaps.szTip, _countof(nidCaps.szTip),
-                    caps ? L"大写锁定：开" : L"大写锁定：关");
+                    caps ? T(L"大写锁定：开") : T(L"大写锁定：关"));
             BOOL ok = Shell_NotifyIcon(trayCapsAdded ? NIM_MODIFY : NIM_ADD, &nidCaps);
             trayCapsAdded = ok ? TRUE : FALSE;
         }
@@ -2635,15 +2636,15 @@ static void initSettingsTabs(HWND hwndDlg) {
     TCITEM tie;
     memset(&tie, 0, sizeof(tie));
     tie.mask = TCIF_TEXT;
-    tie.pszText = L"显示";
+    tie.pszText = (LPWSTR)T(L"显示");
     TabCtrl_InsertItem(hTab, 0, &tie);
-    tie.pszText = L"外观";
+    tie.pszText = (LPWSTR)T(L"外观");
     TabCtrl_InsertItem(hTab, 1, &tie);
-    tie.pszText = L"行为";
+    tie.pszText = (LPWSTR)T(L"行为");
     TabCtrl_InsertItem(hTab, 2, &tie);
-    tie.pszText = L"音效";
+    tie.pszText = (LPWSTR)T(L"音效");
     TabCtrl_InsertItem(hTab, 3, &tie);
-    tie.pszText = L"统计";
+    tie.pszText = (LPWSTR)T(L"统计");
     TabCtrl_InsertItem(hTab, 4, &tie);
     SendMessage(hTab, WM_SETFONT, (WPARAM)SendMessage(hwndDlg, WM_GETFONT, 0, 0), TRUE);
 }
@@ -2721,16 +2722,16 @@ static void updateSliderLabel(HWND hwndDlg, int labelId, LPCWSTR name, int slide
 }
 
 static void updateAllSliderLabels(HWND hwndDlg) {
-    updateSliderLabel(hwndDlg, IDC_KEYSTROKEDELAY_LBL, L"按键延迟(ms)", IDC_KEYSTROKEDELAY);
-    updateSliderLabel(hwndDlg, IDC_LINGERTIME_LBL, L"停留时间(ms)", IDC_LINGERTIME);
-    updateSliderLabel(hwndDlg, IDC_FADEDURATION_LBL, L"淡出时长(ms)", IDC_FADEDURATION);
-    updateSliderLabel(hwndDlg, IDC_TICKERWIDTH_LBL, L"宽度(%)", IDC_TICKERWIDTH);
-    updateSliderLabel(hwndDlg, IDC_BGOPACITY_LBL, L"背景不透明度(0-255)", IDC_BGOPACITY);
-    updateSliderLabel(hwndDlg, IDC_TEXTOPACITY_LBL, L"文字不透明度(0-255)", IDC_TEXTOPACITY);
-    updateSliderLabel(hwndDlg, IDC_BORDERSIZE_LBL, L"边框粗细", IDC_BORDERSIZE);
-    updateSliderLabel(hwndDlg, IDC_BORDEROPACITY_LBL, L"边框不透明度(0-255)", IDC_BORDEROPACITY);
-    updateSliderLabel(hwndDlg, IDC_LABELSPACING_LBL, L"标签间距", IDC_LABELSPACING);
-    updateSliderLabel(hwndDlg, IDC_CORNERSIZE_LBL, L"圆角大小", IDC_CORNERSIZE);
+    updateSliderLabel(hwndDlg, IDC_KEYSTROKEDELAY_LBL, T(L"按键延迟(ms)"), IDC_KEYSTROKEDELAY);
+    updateSliderLabel(hwndDlg, IDC_LINGERTIME_LBL, T(L"停留时间(ms)"), IDC_LINGERTIME);
+    updateSliderLabel(hwndDlg, IDC_FADEDURATION_LBL, T(L"淡出时长(ms)"), IDC_FADEDURATION);
+    updateSliderLabel(hwndDlg, IDC_TICKERWIDTH_LBL, T(L"宽度(%)"), IDC_TICKERWIDTH);
+    updateSliderLabel(hwndDlg, IDC_BGOPACITY_LBL, T(L"背景不透明度(0-255)"), IDC_BGOPACITY);
+    updateSliderLabel(hwndDlg, IDC_TEXTOPACITY_LBL, T(L"文字不透明度(0-255)"), IDC_TEXTOPACITY);
+    updateSliderLabel(hwndDlg, IDC_BORDERSIZE_LBL, T(L"边框粗细"), IDC_BORDERSIZE);
+    updateSliderLabel(hwndDlg, IDC_BORDEROPACITY_LBL, T(L"边框不透明度(0-255)"), IDC_BORDEROPACITY);
+    updateSliderLabel(hwndDlg, IDC_LABELSPACING_LBL, T(L"标签间距"), IDC_LABELSPACING);
+    updateSliderLabel(hwndDlg, IDC_CORNERSIZE_LBL, T(L"圆角大小"), IDC_CORNERSIZE);
 }
 
 void renderSettingsData(HWND hwndDlg) {
@@ -2786,10 +2787,10 @@ void renderSettingsData(HWND hwndDlg) {
         HWND hRet = GetDlgItem(hwndDlg, IDC_STATS_RETENTION);
         if(hRet) {
             if(ComboBox_GetCount(hRet) == 0) {
-                ComboBox_AddString(hRet, L"永久保留");
-                ComboBox_AddString(hRet, L"最近 3 个月");
-                ComboBox_AddString(hRet, L"最近 6 个月");
-                ComboBox_AddString(hRet, L"最近 1 年");
+                ComboBox_AddString(hRet, T(L"永久保留"));
+                ComboBox_AddString(hRet, T(L"最近 3 个月"));
+                ComboBox_AddString(hRet, T(L"最近 6 个月"));
+                ComboBox_AddString(hRet, T(L"最近 1 年"));
             }
             int months = statsGetRetentionMonths();
             int sel = 0;
@@ -2808,9 +2809,9 @@ void renderSettingsData(HWND hwndDlg) {
         WCHAR info[512];
         LPCWSTR dir = statsDataPath();
         if(dir && dir[0]) {
-            swprintf_s(info, L"数据目录：%s（按月分片保存）", dir);
+            swprintf_s(info, T(L"数据目录：%s（按月分片保存）"), dir);
         } else {
-            wcscpy_s(info, L"数据文件不可写，统计数据只在本次运行中保留。");
+            wcscpy_s(info, T(L"数据文件不可写，统计数据只在本次运行中保留。"));
         }
         SetDlgItemText(hwndDlg, IDC_LBL_STATS_INFO, info);
     }
@@ -3077,38 +3078,38 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     SetWindowPos(hwndDlg, 0, x, y, 0, 0, SWP_NOSIZE);
                 }
                 GetWindowRect(hwndDlg, &settingsDlgRect);
-                CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。");
-                CreateToolTip(hwndDlg, IDC_SOUNDTHEME, L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。");
-                CreateToolTip(hwndDlg, IDC_TCKEY, L"点击后按下组合键即可设置显示开关快捷键（例如 Alt + B）。");
-                CreateToolTip(hwndDlg, IDC_TICKERWIDTH, L"拖动滑块设置 5-100，表示输入条占屏幕可用宽度的百分比。");
-                CreateToolTip(hwndDlg, IDC_KEYCAPFONT, L"勾选后键帽文字使用「选择字体」里的字体、粗细和「文字颜色」；不勾选则保持键盘印字效果。");
-                CreateToolTip(hwndDlg, IDC_KEYCAP3D, L"为键帽添加立体浮雕效果。立体键帽样式已内置立体效果，因此该开关会自动勾选并禁用。");
+                CreateToolTip(hwndDlg, IDC_KEYICONSTYLE, (LPWSTR)T(L"文本：显示中文按键名；其余选项用彩色圆角键帽显示特殊键和鼠标动作。"));
+                CreateToolTip(hwndDlg, IDC_SOUNDTHEME, (LPWSTR)T(L"选择按键音效主题。音效文件位于程序目录的 sound 文件夹，可自行添加同名文件夹扩展。"));
+                CreateToolTip(hwndDlg, IDC_TCKEY, (LPWSTR)T(L"点击后按下组合键即可设置显示开关快捷键（例如 Alt + B）。"));
+                CreateToolTip(hwndDlg, IDC_TICKERWIDTH, (LPWSTR)T(L"拖动滑块设置 5-100，表示输入条占屏幕可用宽度的百分比。"));
+                CreateToolTip(hwndDlg, IDC_KEYCAPFONT, (LPWSTR)T(L"勾选后键帽文字使用「选择字体」里的字体、粗细和「文字颜色」；不勾选则保持键盘印字效果。"));
+                CreateToolTip(hwndDlg, IDC_KEYCAP3D, (LPWSTR)T(L"为键帽添加立体浮雕效果。立体键帽样式已内置立体效果，因此该开关会自动勾选并禁用。"));
                 HWND hStyle = GetDlgItem(hwndDlg, IDC_KEYICONSTYLE);
                 ComboBox_ResetContent(hStyle);
-                ComboBox_InsertString(hStyle, 0, L"文本");
-                ComboBox_InsertString(hStyle, 1, L"简约键帽");
-                ComboBox_InsertString(hStyle, 2, L"Cherry 键帽");
-                ComboBox_InsertString(hStyle, 3, L"OEM 键帽");
-                ComboBox_InsertString(hStyle, 4, L"SA 球帽");
-                ComboBox_InsertString(hStyle, 5, L"苹果键帽");
-                ComboBox_InsertString(hStyle, 6, L"霓虹键帽");
-                ComboBox_InsertString(hStyle, 7, L"自定义");
-                ComboBox_InsertString(hStyle, 8, L"立体灰");
-                ComboBox_InsertString(hStyle, 9, L"立体黑");
-                ComboBox_InsertString(hStyle, 10, L"复古米白");
-                ComboBox_InsertString(hStyle, 11, L"金属蓝");
-                ComboBox_InsertString(hStyle, 12, L"糖果立体");
+                ComboBox_InsertString(hStyle, 0, T(L"文本"));
+                ComboBox_InsertString(hStyle, 1, T(L"简约键帽"));
+                ComboBox_InsertString(hStyle, 2, T(L"Cherry 键帽"));
+                ComboBox_InsertString(hStyle, 3, T(L"OEM 键帽"));
+                ComboBox_InsertString(hStyle, 4, T(L"SA 球帽"));
+                ComboBox_InsertString(hStyle, 5, T(L"苹果键帽"));
+                ComboBox_InsertString(hStyle, 6, T(L"霓虹键帽"));
+                ComboBox_InsertString(hStyle, 7, T(L"自定义"));
+                ComboBox_InsertString(hStyle, 8, T(L"立体灰"));
+                ComboBox_InsertString(hStyle, 9, T(L"立体黑"));
+                ComboBox_InsertString(hStyle, 10, T(L"复古米白"));
+                ComboBox_InsertString(hStyle, 11, T(L"金属蓝"));
+                ComboBox_InsertString(hStyle, 12, T(L"糖果立体"));
                 ComboBox_SetCurSel(hStyle, keyCapStyle);
                 syncKeyCap3DControl(hwndDlg);
                 HWND hDir = GetDlgItem(hwndDlg, IDC_TICKERDIR);
                 ComboBox_ResetContent(hDir);
-                ComboBox_InsertString(hDir, 0, L"从右侧");
-                ComboBox_InsertString(hDir, 1, L"从左侧");
+                ComboBox_InsertString(hDir, 0, T(L"从右侧"));
+                ComboBox_InsertString(hDir, 1, T(L"从左侧"));
                 ComboBox_SetCurSel(hDir, tickerDirection);
                 HWND hPos = GetDlgItem(hwndDlg, IDC_TICKERPOS);
                 ComboBox_ResetContent(hPos);
-                ComboBox_InsertString(hPos, 0, L"下方");
-                ComboBox_InsertString(hPos, 1, L"上方");
+                ComboBox_InsertString(hPos, 0, T(L"下方"));
+                ComboBox_InsertString(hPos, 1, T(L"上方"));
                 ComboBox_SetCurSel(hPos, tickerVertical);
             }
             return TRUE;
@@ -3207,7 +3208,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                         if(!setAutoStart(en)) {
                             CheckDlgButton(hwndDlg, IDC_AUTOSTART,
                                     en ? BST_UNCHECKED : BST_CHECKED);
-                            MessageBox(hwndDlg, L"无法修改开机启动项。", L"TypeLens",
+                            MessageBox(hwndDlg, T(L"无法修改开机启动项。"), L"TypeLens",
                                     MB_OK | MB_ICONWARNING);
                         } else {
                             syncTrayMenuChecks();
@@ -3221,7 +3222,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     showStatsDialog();
                     return TRUE;
                 case IDC_STATSCLEAR:
-                    if(MessageBox(hwndDlg, L"确定清空所有统计数据吗？此操作不可恢复。",
+                    if(MessageBox(hwndDlg, T(L"确定清空所有统计数据吗？此操作不可恢复。"),
                             L"TypeLens 统计", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         statsClear();
                         refreshStatsWindow();
@@ -3251,7 +3252,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                     }
                     return TRUE;
                 case IDC_RESTOREDEFAULTS:
-                    if(MessageBox(hwndDlg, L"确定恢复所有设置为默认值吗？", L"恢复默认",
+                    if(MessageBox(hwndDlg, T(L"确定恢复所有设置为默认值吗？"), T(L"恢复默认"),
                             MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         DeleteFile(iniFile);
                         loadSettings();
@@ -3304,7 +3305,7 @@ BOOL CALLBACK SettingsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lPar
                             tcModifiers = mods;
                             tcKey = hkVk;
                             if(!RegisterHotKey(NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-                                MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
+                                MessageBox(NULL, T(L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。"), T(L"警告"), MB_OK|MB_ICONWARNING);
                             }
                         } else {
                             tcModifiers = 0;
@@ -3483,6 +3484,13 @@ static void showSettingsDialog() {
 static StatsSnapshot gStatsSnap;
 static BOOL gStatsSnapValid = FALSE;
 static int gStatsChartMode = 0; // 0 = hourly bars, 1 = daily trend line
+
+static void statsRangeLabelLocalized(int range, LPWSTR buf, int cch) {
+    statsRangeLabel(range, buf, cch);
+    if(!buf[0]) {
+        wcsncpy_s(buf, cch, T(L"暂无数据"), _TRUNCATE);
+    }
+}
 
 struct HeatKey {
     UINT vk;
@@ -3753,7 +3761,7 @@ static void setKeyListHeader(BOOL comboMode) {
     LVCOLUMN col;
     ZeroMemory(&col, sizeof(col));
     col.mask = LVCF_TEXT;
-    col.pszText = comboMode ? L"快捷键" : L"按键";
+    col.pszText = comboMode ? (LPWSTR)T(L"快捷键") : (LPWSTR)T(L"按键");
     ListView_SetColumn(h, 0, &col);
 }
 
@@ -3963,11 +3971,11 @@ static void setupStatsLists(HWND hwndDlg) {
     int keyName = usable * 72 / 100;
     col.fmt = LVCFMT_LEFT;
     col.cx = keyName;
-    col.pszText = L"按键";
+    col.pszText = (LPWSTR)T(L"按键");
     ListView_InsertColumn(hKeys, 0, &col);
     col.fmt = LVCFMT_RIGHT;
     col.cx = usable - keyName;
-    col.pszText = L"次数";
+    col.pszText = (LPWSTR)T(L"次数");
     ListView_InsertColumn(hKeys, 1, &col);
 
     ZeroMemory(&rc, sizeof(rc));
@@ -3985,7 +3993,7 @@ static void setupStatsLists(HWND hwndDlg) {
     int appActive = usable - appName - appKeys - appMouse - appWheel;
 
     static const WCHAR *appTitles[] = {
-        L"应用", L"按键", L"点击", L"滚轮", L"活跃"
+        T(L"应用"), T(L"按键"), T(L"点击"), T(L"滚轮"), T(L"活跃")
     };
     int appWidths[5] = {
         appName, appKeys, appMouse, appWheel, appActive
@@ -4011,10 +4019,10 @@ static void refreshStatsWindow() {
 
     WCHAR active[64], summary[512];
     formatDuration(gStatsSnap.activeMs, active, 64);
-    swprintf_s(summary, L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d%s",
+    swprintf_s(summary, T(L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d%s"),
             gStatsSnap.keys, gStatsSnap.mouse, gStatsSnap.wheel, active,
             statsWpm(gStatsSnap.keys, gStatsSnap.activeMs), gStatsSnap.appCount,
-            statsGetEnabled() ? L"" : L"   [统计已暂停]");
+            statsGetEnabled() ? L"" : T(L"   [统计已暂停]"));
     WCHAR current[512] = L"";
     if(GetDlgItemText(hDlgStats, IDC_STATS_SUMMARY, current, 512) == 0
             || wcscmp(current, summary) != 0) {
@@ -4022,11 +4030,11 @@ static void refreshStatsWindow() {
     }
 
     WCHAR rangeText[64], hoursLabel[160], currentHours[160] = L"";
-    statsRangeLabel(range, rangeText, 64);
+    statsRangeLabelLocalized(range, rangeText, 64);
     if(gStatsChartMode == 1) {
-        swprintf_s(hoursLabel, L"每日趋势   %s", rangeText);
+        swprintf_s(hoursLabel, T(L"每日趋势   %s"), rangeText);
     } else {
-        swprintf_s(hoursLabel, L"每小时按键   %s", rangeText);
+        swprintf_s(hoursLabel, T(L"每小时按键   %s"), rangeText);
     }
     if(GetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, currentHours, 160) == 0
             || wcscmp(currentHours, hoursLabel) != 0) {
@@ -4157,7 +4165,7 @@ static void drawStatsHours(LPDRAWITEMSTRUCT di) {
         center.SetAlignment(StringAlignmentCenter);
         SolidBrush textBrush(Color(255, 80, 80, 80));
         if(maxCount == 0) {
-            g.DrawString(L"暂无数据", 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
+            g.DrawString(T(L"暂无数据"), 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
                     &center, &textBrush);
         } else {
             REAL left = 22, right = 8, top = 18, bottom = 18;
@@ -4247,7 +4255,7 @@ static void drawStatsTrend(LPDRAWITEMSTRUCT di) {
         center.SetAlignment(StringAlignmentCenter);
         SolidBrush textBrush(Color(255, 80, 80, 80));
         if(n == 0 || maxCount == 0) {
-            g.DrawString(L"暂无数据", 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
+            g.DrawString(T(L"暂无数据"), 4, &labelFont, RectF(0, 0, (REAL)w, (REAL)h),
                     &center, &textBrush);
         } else {
             REAL left = 38, right = 10, top = 14, bottom = 18;
@@ -4455,8 +4463,8 @@ static void showStatsDialog() {
 }
 
 static void exportStatsCsv(HWND hwndDlg) {
-    static const WCHAR *rangeNames[STATS_RANGE_ALL + 1] = {
-        L"今日", L"本周", L"本月", L"全部"
+    const WCHAR *rangeNames[STATS_RANGE_ALL + 1] = {
+        T(L"今日"), T(L"本周"), T(L"本月"), T(L"全部")
     };
     static const WCHAR *rangeKeys[STATS_RANGE_ALL + 1] = {
         L"today", L"week", L"month", L"all"
@@ -4481,7 +4489,9 @@ static void exportStatsCsv(HWND hwndDlg) {
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwndDlg;
-    ofn.lpstrFilter = L"CSV 文件 (*.csv)\0*.csv\0所有文件\0*.*\0";
+    ofn.lpstrFilter = langIsEnglish()
+            ? L"CSV files (*.csv)\0*.csv\0All files\0*.*\0"
+            : L"CSV 文件 (*.csv)\0*.csv\0所有文件\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrDefExt = L"csv";
@@ -4489,12 +4499,12 @@ static void exportStatsCsv(HWND hwndDlg) {
     if(GetSaveFileNameW(&ofn)) {
         if(statsExportCsv(file, range)) {
             WCHAR msg[256];
-            swprintf_s(msg, L"已导出「%s」数据，共 4 个文件："
-                    L"daily / keys / combos / apps。", rangeNames[range]);
-            MessageBox(hwndDlg, msg, L"TypeLens 统计",
+            swprintf_s(msg, T(L"已导出「%s」数据，共 4 个文件："
+                    L"daily / keys / combos / apps。"), rangeNames[range]);
+            MessageBox(hwndDlg, msg, T(L"TypeLens 统计"),
                     MB_OK | MB_ICONINFORMATION);
         } else {
-            MessageBox(hwndDlg, L"导出失败，请检查目标目录是否可写。", L"TypeLens 统计",
+            MessageBox(hwndDlg, T(L"导出失败，请检查目标目录是否可写。"), T(L"TypeLens 统计"),
                     MB_OK | MB_ICONWARNING);
         }
     }
@@ -4537,7 +4547,7 @@ static BOOL copyStatsToClipboard(HWND hwndDlg) {
         range = STATS_RANGE_TODAY;
     }
     WCHAR rangeText[64];
-    statsRangeLabel(range, rangeText, 64);
+    statsRangeLabelLocalized(range, rangeText, 64);
     BOOL showAll = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATS_ALLKEYS));
     BOOL comboMode = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATS_COMBO));
 
@@ -4545,34 +4555,34 @@ static BOOL copyStatsToClipboard(HWND hwndDlg) {
     formatDuration(gStatsSnap.activeMs, active, 64);
     std::wstring text;
     WCHAR line[512];
-    swprintf_s(line, L"TypeLens 统计（%s）\n", rangeText);
+    swprintf_s(line, T(L"TypeLens 统计（%s）\n"), rangeText);
     text += line;
-    swprintf_s(line, L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d\n\n",
+    swprintf_s(line, T(L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d\n\n"),
             gStatsSnap.keys, gStatsSnap.mouse, gStatsSnap.wheel, active,
             statsWpm(gStatsSnap.keys, gStatsSnap.activeMs), gStatsSnap.appCount);
     text += line;
 
     int limit = showAll ? 256 : 10;
     std::vector<StatsKeyRow> keyRows = buildKeyRows(comboMode);
-    text += comboMode ? L"快捷键\n" : L"按键次数\n";
+    text += comboMode ? T(L"快捷键\n") : T(L"按键次数\n");
     int shown = 0;
     for(size_t i = 0; i < keyRows.size() && shown < limit; i++, shown++) {
-        swprintf_s(line, L"  %s  %u\n", keyRows[i].name.c_str(), keyRows[i].count);
+        swprintf_s(line, T(L"  %s  %u\n"), keyRows[i].name.c_str(), keyRows[i].count);
         text += line;
     }
     if(keyRows.empty()) {
-        text += L"  （无）\n";
+        text += T(L"  （无）\n");
     }
 
-    text += L"\n应用统计\n";
+    text += T(L"\n应用统计\n");
     std::vector<StatsAppRow> appRows = buildAppRows();
     if(appRows.empty()) {
-        text += L"  （无）\n";
+        text += T(L"  （无）\n");
     }
     for(size_t i = 0; i < appRows.size(); i++) {
         WCHAR dur[32];
         formatDuration(appRows[i].activeMs, dur, 32);
-        swprintf_s(line, L"  %s  按键 %u  点击 %u  滚轮 %u  活跃 %s\n",
+        swprintf_s(line, T(L"  %s  按键 %u  点击 %u  滚轮 %u  活跃 %s\n"),
                 appRows[i].name.c_str(), appRows[i].keys, appRows[i].mouse,
                 appRows[i].wheel, dur);
         text += line;
@@ -4588,14 +4598,14 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 hDlgStats = hwndDlg;
                 setDialogIcon(hwndDlg);
                 HWND hRange = GetDlgItem(hwndDlg, IDC_STATS_RANGE);
-                ComboBox_AddString(hRange, L"今日");
-                ComboBox_AddString(hRange, L"本周");
-                ComboBox_AddString(hRange, L"本月");
-                ComboBox_AddString(hRange, L"全部");
+                ComboBox_AddString(hRange, T(L"今日"));
+                ComboBox_AddString(hRange, T(L"本周"));
+                ComboBox_AddString(hRange, T(L"本月"));
+                ComboBox_AddString(hRange, T(L"全部"));
                 ComboBox_SetCurSel(hRange, 0);
                 HWND hChart = GetDlgItem(hwndDlg, IDC_STATS_CHARTMODE);
-                ComboBox_AddString(hChart, L"每小时");
-                ComboBox_AddString(hChart, L"每日趋势");
+                ComboBox_AddString(hChart, T(L"每小时"));
+                ComboBox_AddString(hChart, T(L"每日趋势"));
                 int chartMode = GetPrivateProfileInt(L"KeyCastOW", L"statsChartMode", 0, iniFile);
                 if(chartMode != 1) {
                     chartMode = 0;
@@ -4650,10 +4660,10 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     return TRUE;
                 case IDC_STATS_COPY:
                     if(copyStatsToClipboard(hwndDlg)) {
-                        MessageBox(hwndDlg, L"已复制当前范围的统计到剪贴板。",
+                        MessageBox(hwndDlg, T(L"已复制当前范围的统计到剪贴板。"),
                                 L"TypeLens 统计", MB_OK | MB_ICONINFORMATION);
                     } else {
-                        MessageBox(hwndDlg, L"复制失败，剪贴板可能被其他程序占用。",
+                        MessageBox(hwndDlg, T(L"复制失败，剪贴板可能被其他程序占用。"),
                                 L"TypeLens 统计", MB_OK | MB_ICONWARNING);
                     }
                     return TRUE;
@@ -4664,26 +4674,26 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                             range = STATS_RANGE_TODAY;
                         }
                         WCHAR rangeText[64], content[512];
-                        statsRangeLabel(range, rangeText, 64);
+                        statsRangeLabelLocalized(range, rangeText, 64);
                         swprintf_s(content,
-                                L"当前范围：%s\n「清除 N 个月前」会保留最近 N 个月，删除更早的记录。\n此操作不可恢复。",
+                                T(L"当前范围：%s\n「清除 N 个月前」会保留最近 N 个月，删除更早的记录。\n此操作不可恢复。"),
                                 rangeText);
                         TASKDIALOG_BUTTON buttons[6] = {
-                            {101, L"清空当前范围"},
-                            {102, L"清除 3 个月前"},
-                            {103, L"清除 6 个月前"},
-                            {104, L"清除 1 年前"},
-                            {105, L"清空全部数据"},
-                            {IDCANCEL, L"取消"}
+                            {101, T(L"清空当前范围")},
+                            {102, T(L"清除 3 个月前")},
+                            {103, T(L"清除 6 个月前")},
+                            {104, T(L"清除 1 年前")},
+                            {105, T(L"清空全部数据")},
+                            {IDCANCEL, T(L"取消")}
                         };
                         TASKDIALOGCONFIG cfg;
                         ZeroMemory(&cfg, sizeof(cfg));
                         cfg.cbSize = sizeof(cfg);
                         cfg.hwndParent = hwndDlg;
                         cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                        cfg.pszWindowTitle = L"TypeLens 统计";
+                        cfg.pszWindowTitle = T(L"TypeLens 统计");
                         cfg.pszMainIcon = TD_WARNING_ICON;
-                        cfg.pszMainInstruction = L"要清空哪些统计数据？";
+                        cfg.pszMainInstruction = T(L"要清空哪些统计数据？");
                         cfg.pszContent = content;
                         cfg.pButtons = buttons;
                         cfg.cButtons = 6;
@@ -4823,20 +4833,20 @@ static void refreshAboutUpdate(HWND hwndDlg) {
     WCHAR text[512];
     switch(state) {
         case UPDATE_STATE_CHECKING:
-            wcscpy_s(text, L"正在检查更新...");
+            wcscpy_s(text, T(L"正在检查更新..."));
             break;
         case UPDATE_STATE_UP_TO_DATE:
-            swprintf_s(text, L"当前已是最新版本（v%s）。", current);
+            swprintf_s(text, T(L"当前已是最新版本（v%s）。"), current);
             break;
         case UPDATE_STATE_AVAILABLE:
-            swprintf_s(text, L"发现新版本 v%s（当前 v%s），可下载并自动安装。",
+            swprintf_s(text, T(L"发现新版本 v%s（当前 v%s），可下载并自动安装。"),
                     version, current);
             break;
         case UPDATE_STATE_ERROR:
-            swprintf_s(text, L"检查失败：%s", error);
+            swprintf_s(text, T(L"检查失败：%s"), error);
             break;
         default:
-            wcscpy_s(text, L"点击「检查更新」查看是否有新版本。");
+            wcscpy_s(text, T(L"点击「检查更新」查看是否有新版本。"));
             break;
     }
     SetDlgItemText(hwndDlg, IDC_ABOUT_UPDATE_STATUS, text);
@@ -4849,8 +4859,8 @@ static void refreshAboutUpdate(HWND hwndDlg) {
 static void applyUpdate(LPCWSTR version) {
     if(!updateIsInstalledCopy()) {
         MessageBoxW(hMainWnd,
-                L"便携版请打开下载页手动替换程序文件。\n安装版可以在「关于」窗口中直接更新。",
-                L"TypeLens 更新", MB_OK | MB_ICONINFORMATION);
+                T(L"便携版请打开下载页手动替换程序文件。\n安装版可以在「关于」窗口中直接更新。"),
+                T(L"TypeLens 更新"), MB_OK | MB_ICONINFORMATION);
         updateOpenReleasePage(version);
         return;
     }
@@ -4861,8 +4871,8 @@ static void applyUpdate(LPCWSTR version) {
     HINSTANCE r = ShellExecuteW(NULL, L"open", setup,
             L"/VERYSILENT /NORESTART /CLOSEAPPLICATIONS", NULL, SW_SHOWNORMAL);
     if((INT_PTR)r <= 32) {
-        MessageBoxW(hMainWnd, L"无法启动安装程序，请打开下载页手动更新。",
-                L"TypeLens 更新", MB_OK | MB_ICONWARNING);
+        MessageBoxW(hMainWnd, T(L"无法启动安装程序，请打开下载页手动更新。"),
+                T(L"TypeLens 更新"), MB_OK | MB_ICONWARNING);
         updateOpenReleasePage(version);
         return;
     }
@@ -4899,16 +4909,16 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 }
                 WCHAR version[64], text[128];
                 getAppVersion(version, 64);
-                swprintf_s(text, L"版本 %s", version);
+                swprintf_s(text, T(L"版本 %s"), version);
                 SetDlgItemText(hwndDlg, IDC_ABOUT_VERSION, text);
 
                 CheckDlgButton(hwndDlg, IDC_ABOUT_AUTOUPDATE,
                         updateGetAutoUpdate() ? BST_CHECKED : BST_UNCHECKED);
                 HWND hFreq = GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ);
-                ComboBox_AddString(hFreq, L"每天");
-                ComboBox_AddString(hFreq, L"每 3 天");
-                ComboBox_AddString(hFreq, L"每周");
-                ComboBox_AddString(hFreq, L"每月");
+                ComboBox_AddString(hFreq, T(L"每天"));
+                ComboBox_AddString(hFreq, T(L"每 3 天"));
+                ComboBox_AddString(hFreq, T(L"每周"));
+                ComboBox_AddString(hFreq, T(L"每月"));
                 int days = updateGetFrequencyDays();
                 int sel = 2;
                 if(days == 1) {
@@ -4920,6 +4930,11 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 }
                 ComboBox_SetCurSel(hFreq, sel);
                 EnableWindow(hFreq, updateGetAutoUpdate());
+                HWND hLang = GetDlgItem(hwndDlg, IDC_ABOUT_LANGUAGE);
+                ComboBox_AddString(hLang, T(L"跟随系统"));
+                ComboBox_AddString(hLang, T(L"中文"));
+                ComboBox_AddString(hLang, L"English");
+                ComboBox_SetCurSel(hLang, langGetSetting());
                 ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL), SW_HIDE);
                 SetTimer(hwndDlg, 1, 250, NULL);
                 refreshAboutUpdate(hwndDlg);
@@ -4975,6 +4990,14 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                             d = 30;
                         }
                         updateSetFrequencyDays(d);
+                    }
+                    return TRUE;
+                case IDC_ABOUT_LANGUAGE:
+                    if(HIWORD(wParam) == CBN_SELCHANGE) {
+                        int sel = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ABOUT_LANGUAGE));
+                        langSetSetting(sel);
+                        MessageBoxW(hwndDlg, T(L"语言将在重启 TypeLens 后生效。"),
+                                L"TypeLens", MB_OK | MB_ICONINFORMATION);
                     }
                     return TRUE;
                 case IDOK:
@@ -5053,20 +5076,20 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
                 TASKDIALOG_BUTTON buttons[3] = {
-                    {100, L"查看更新"},
-                    {101, L"打开下载页"},
-                    {IDCANCEL, L"稍后"}
+                    {100, T(L"查看更新")},
+                    {101, T(L"打开下载页")},
+                    {IDCANCEL, T(L"稍后")}
                 };
                 TASKDIALOGCONFIG cfg;
                 ZeroMemory(&cfg, sizeof(cfg));
                 cfg.cbSize = sizeof(cfg);
                 cfg.hwndParent = hWnd;
                 cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-                cfg.pszWindowTitle = L"TypeLens 更新";
+                cfg.pszWindowTitle = T(L"TypeLens 更新");
                 cfg.pszMainIcon = TD_INFORMATION_ICON;
-                cfg.pszMainInstruction = L"发现新版本";
+                cfg.pszMainInstruction = T(L"发现新版本");
                 WCHAR content[256];
-                swprintf_s(content, L"最新版本 v%s，是否查看更新？", version);
+                swprintf_s(content, T(L"最新版本 v%s，是否查看更新？"), version);
                 cfg.pszContent = content;
                 cfg.pButtons = buttons;
                 cfg.cButtons = 3;
@@ -5095,29 +5118,29 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                 nid.uFlags              = NIF_ICON | NIF_MESSAGE | NIF_TIP;
                 nid.uCallbackMessage    = WM_TRAYMSG;
                 nid.hIcon = LoadIcon( hInstance, MAKEINTRESOURCE(IDI_ICON1));
-                lstrcpy( nid.szTip, L"TypeLens 按键显示" );
+                lstrcpy( nid.szTip, T(L"TypeLens 按键显示") );
                 Shell_NotifyIcon( NIM_ADD, &nid );
 
                 hPopMenu = CreatePopupMenu();
-                AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  L"设置(&S)..." );
-                AppendMenu( hPopMenu, MF_STRING, MENU_STATS,   L"统计(&T)..." );
-                AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  L"恢复默认设置(&R)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_CONFIG,  T(L"设置(&S)...") );
+                AppendMenu( hPopMenu, MF_STRING, MENU_STATS,   T(L"统计(&T)...") );
+                AppendMenu( hPopMenu, MF_STRING, MENU_RESTORE,  T(L"恢复默认设置(&R)") );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
-                AppendMenu( hPopMenu, MF_STRING, MENU_SHOWKEYS, L"显示按键(&D)" );
-                AppendMenu( hPopMenu, MF_STRING, MENU_SOUNDMUTE, L"静音音效(&M)" );
-                AppendMenu( hPopMenu, MF_STRING, MENU_AUTOSTART, L"开机自启(&A)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_SHOWKEYS, T(L"显示按键(&D)") );
+                AppendMenu( hPopMenu, MF_STRING, MENU_SOUNDMUTE, T(L"静音音效(&M)") );
+                AppendMenu( hPopMenu, MF_STRING, MENU_AUTOSTART, T(L"开机自启(&A)") );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
-                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_NUM,  L"显示小键盘灯(&N)" );
-                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_CAPS, L"显示大小写灯(&C)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_NUM,  T(L"显示小键盘灯(&N)") );
+                AppendMenu( hPopMenu, MF_STRING, MENU_TRAY_CAPS, T(L"显示大小写灯(&C)") );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
-                AppendMenu( hPopMenu, MF_STRING, MENU_OSK, L"打开屏幕键盘(&K)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_OSK, T(L"打开屏幕键盘(&K)") );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
-                AppendMenu( hPopMenu, MF_STRING, MENU_ABOUT, L"关于(&A)..." );
+                AppendMenu( hPopMenu, MF_STRING, MENU_ABOUT, T(L"关于(&A)...") );
                 AppendMenu( hPopMenu, MF_SEPARATOR, 0, NULL );
 #ifdef _DEBUG
                 AppendMenu( hPopMenu, MF_STRING, MENU_REPLAY,  L"重放(&P)" );
 #endif
-                AppendMenu( hPopMenu, MF_STRING, MENU_EXIT,    L"退出(&X)" );
+                AppendMenu( hPopMenu, MF_STRING, MENU_EXIT,    T(L"退出(&X)") );
                 SetMenuDefaultItem( hPopMenu, MENU_CONFIG, FALSE );
             }
             break;
@@ -5186,7 +5209,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
                         break;
                     case MENU_AUTOSTART:
                         if(!setAutoStart(!autoStartEnabled)) {
-                            MessageBox(hWnd, L"无法修改开机启动项。", L"TypeLens",
+                            MessageBox(hWnd, T(L"无法修改开机启动项。"), L"TypeLens",
                                     MB_OK | MB_ICONWARNING);
                         } else {
                             syncTrayMenuChecks();
@@ -5442,6 +5465,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     GetModuleFileName(NULL, iniFile, MAX_PATH);
     iniFile[wcslen(iniFile)-4] = '\0';
     wcscat_s(iniFile, MAX_PATH, L".ini");
+    langInit(iniFile);
 #ifdef _DEBUG
     wcscpy_s(capFile, MAX_PATH, iniFile);
     capFile[wcslen(capFile)-4] = '\0';
@@ -5500,7 +5524,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
             NULL, NULL, hThisInst, NULL);
 
     if (!RegisterHotKey( NULL, 1, tcModifiers | MOD_NOREPEAT, tcKey)) {
-        MessageBox(NULL, L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。", L"警告", MB_OK|MB_ICONWARNING);
+        MessageBox(NULL, T(L"无法注册快捷键，请到设置中重新定义显示开关的快捷键。"), T(L"警告"), MB_OK|MB_ICONWARNING);
     }
     UpdateWindow(hMainWnd);
 

@@ -7,6 +7,7 @@
 
 #include "keylog.h"
 #include "stats.h"
+#include "lang.h"
 
 struct Key {
     int val;
@@ -191,7 +192,7 @@ static LPCWSTR getMouseActionLabel(UINT idx) {
     if(keyIconStyle && idx < nMouseActions) {
         return mouseActionIcons[idx];
     }
-    return mouseActions[idx];
+    return T(mouseActions[idx]);
 }
 static LPCWSTR getMouseClickLabel(UINT idx, BOOL dbl) {
     if(idx > 2) {
@@ -200,7 +201,7 @@ static LPCWSTR getMouseClickLabel(UINT idx, BOOL dbl) {
     if(keyIconStyle) {
         return dbl ? mouseDblClickIcons[idx] : mouseClickIcons[idx];
     }
-    return dbl ? mouseDblClicks[idx] : mouseClicks[idx];
+    return T(dbl ? mouseDblClicks[idx] : mouseClicks[idx]);
 }
 
 extern BOOL visibleShift;
@@ -305,7 +306,7 @@ static LPCWSTR getSpecialKeyLegend(UINT vk) {
                     return icon;
                 }
             }
-            return specialKeys[i].label;
+            return T(specialKeys[i].label);
         }
     }
     swprintf(unknown, 32, L"0x%02x", vk);
@@ -520,7 +521,7 @@ LRESULT CALLBACK LLMouseProc(int nCode, WPARAM wp, LPARAM lp)
                 if(keyIconStyle) {
                     swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"⤒" : L"⤓");
                 } else {
-                    swprintf(c, 64, (int)(ms->mouseData) > 0 ? L"%s上" : L"%s下", mouseActions[idx]);
+                    swprintf(c, 64, (int)(ms->mouseData) > 0 ? T(L"%s上") : T(L"%s下"), T(mouseActions[idx]));
                 }
             } else if(mergeMouseActions) {
                 switch (idx) {

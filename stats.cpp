@@ -1227,7 +1227,9 @@ void statsRangeLabel(int range, LPWSTR buf, int cch) {
         }
     }
     if(start == 0) {
-        wcscpy_s(buf, cch, L"暂无数据");
+        if(cch > 0) {
+            buf[0] = L'\0';
+        }
         return;
     }
     if(start == today) {
