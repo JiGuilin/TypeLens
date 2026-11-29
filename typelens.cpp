@@ -5139,7 +5139,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     }
 
     hMainWnd = CreateWindowEx(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             szWinName,
             szWinName,
             WS_POPUP,
@@ -5168,7 +5168,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
     hDlgStats = CreateDialog(hThisInst, MAKEINTRESOURCE(IDD_DLGSTATS), NULL, (DLGPROC)StatsWndProc);
     MyRegisterClassEx(hThisInst, L"STAMP", DraggableWndProc);
     hWndStamp = CreateWindowEx(
-            WS_EX_LAYERED | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             L"STAMP", L"STAMP", WS_POPUP,
             0, 0, 1, 1,
             NULL, NULL, hThisInst, NULL);
