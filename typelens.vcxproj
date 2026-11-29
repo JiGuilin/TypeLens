@@ -14,10 +14,12 @@
     <ClCompile Include="typelens.cpp" />
     <ClCompile Include="keylog.cpp" />
     <ClCompile Include="stats.cpp" />
+    <ClCompile Include="update.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h" />
     <ClInclude Include="stats.h" />
+    <ClInclude Include="update.h" />
     <ClInclude Include="typelens.h" />
     <ClInclude Include="typelens_version.h" />
   </ItemGroup>

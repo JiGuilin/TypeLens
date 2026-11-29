@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>隐私政策 — TypeLens</title>
-  <meta name="description" content="TypeLens 隐私政策：没有网络代码与遥测，统计只保存在本机，说明数据位置、留存方式、删除方法与不记录的内容。">
+  <meta name="description" content="TypeLens 隐私政策：没有遥测，统计只保存在本机；更新检查可选，只访问 GitHub。说明数据位置、留存方式、删除方法与不记录的内容。">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,7 +29,7 @@
       <p class="back-link"><a href="index.html">← 返回首页</a></p>
       <h1>隐私政策</h1>
       <p class="lead" lang="en">
-        <strong>English summary:</strong> TypeLens contains no network code, telemetry, or accounts.
+        <strong>English summary:</strong> TypeLens contains no telemetry or accounts. Statistics stay local; the optional update check only contacts GitHub to compare versions and download an installer.
         All statistics are stored locally in monthly files <code>typelens.YYYY-MM.stats</code> next to the executable, or in
         <code>%APPDATA%\TypeLens</code> if that directory is not writable. Typed text, key order, window
         titles and clipboard contents are never recorded. Delete the statistics file or use the clear
@@ -39,8 +39,7 @@
 
       <h2>一、概要</h2>
       <p>
-        TypeLens 是一款在本机运行的 Windows 按键显示与输入统计工具。程序不包含网络通信代码，
-        不上传数据，不包含遥测、分析或崩溃上报，也不需要注册账号或登录。
+        TypeLens 是一款在本机运行的 Windows 按键显示与输入统计工具。程序不包含遥测、广告或崩溃上报，也不需要注册账号或登录。统计数据只保存在本机，不会上传。更新检查是可选的：开启后只访问 GitHub 的 release 页面比对版本并下载安装包，不发送统计数据或输入内容。
         本政策说明程序会在本机保存哪些数据、这些数据位于何处，以及如何删除它们。
       </p>
 
@@ -115,9 +114,17 @@
         导出的文件不会自动上传到任何地方，其后续保管与分享由你自行决定。
       </p>
 
-      <h2>六、第三方组件与网站</h2>
+      <h2>六、更新检查</h2>
       <p>
-        程序不集成广告、分析 SDK 或第三方网络服务，也不加载远程内容。
+        更新检查默认关闭，可在「关于 TypeLens」中开启自动更新或手动检查。
+        检查时程序会向 <code>api.github.com</code> 请求最新版本号；开启自动更新时，
+        还会从 <code>github.com</code> 下载安装包并校验 SHA256。请求只包含标准的
+        HTTPS 信息（IP、User-Agent <code>TypeLens/版本</code>），不包含统计数据、
+        输入内容或设备标识。
+      </p>
+      <h2>七、第三方组件与网站</h2>
+      <p>
+        程序不集成广告、分析 SDK 或遥测服务。更新检查只访问 GitHub 的 API 与 release 下载地址，不会发送统计数据或输入内容。
         本网站为静态页面，不加载第三方脚本、统计代码或网络字体，仅使用本地样式表与截图。
       </p>
       <p>
@@ -125,13 +132,13 @@
         TypeLens 无法控制 GitHub 收集的信息。
       </p>
 
-      <h2>七、政策变更</h2>
+      <h2>八、政策变更</h2>
       <p>
         如果数据实践发生变化，本页面会同步更新，并修改上方的「最后更新」日期。
         当前版本 3.0.1 的数据实践以本页面为准。
       </p>
 
-      <h2>八、联系方式</h2>
+      <h2>九、联系方式</h2>
       <p>
         对本政策有疑问，或希望确认数据删除方式，请在
         <a href="https://github.com/JiGuilin/TypeLens/issues">GitHub Issues</a> 中提交问题。

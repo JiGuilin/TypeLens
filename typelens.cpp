@@ -30,6 +30,7 @@ using namespace Gdiplus;
 
 #include "resource.h"
 #include "stats.h"
+#include "update.h"
 #include "timer.h"
 CTimer showTimer;
 CTimer previewTimer;
@@ -4788,6 +4789,7 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
 // --- about dialog ----------------------------------------------------------
 static HFONT gAboutTitleFont = NULL;
 static HICON gAboutIcon = NULL;
+static BOOL gAboutOpen = FALSE;
 
 static void getAppVersion(LPWSTR buf, int cch) {
     wcscpy_s(buf, cch, L"" TYPELENS_VERSION_STRING);
@@ -4812,10 +4814,69 @@ static void getAppVersion(LPWSTR buf, int cch) {
     }
 }
 
+// Refreshes the update status line and the install button.
+static void refreshAboutUpdate(HWND hwndDlg) {
+    WCHAR version[32] = L"", error[256] = L"";
+    int state = updateGetState(version, 32, error, 256);
+    WCHAR current[64] = L"";
+    getAppVersion(current, 64);
+    WCHAR text[512];
+    switch(state) {
+        case UPDATE_STATE_CHECKING:
+            wcscpy_s(text, L"正在检查更新...");
+            break;
+        case UPDATE_STATE_UP_TO_DATE:
+            swprintf_s(text, L"当前已是最新版本（v%s）。", current);
+            break;
+        case UPDATE_STATE_AVAILABLE:
+            swprintf_s(text, L"发现新版本 v%s（当前 v%s），可下载并自动安装。",
+                    version, current);
+            break;
+        case UPDATE_STATE_ERROR:
+            swprintf_s(text, L"检查失败：%s", error);
+            break;
+        default:
+            wcscpy_s(text, L"点击「检查更新」查看是否有新版本。");
+            break;
+    }
+    SetDlgItemText(hwndDlg, IDC_ABOUT_UPDATE_STATUS, text);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL),
+            state == UPDATE_STATE_AVAILABLE ? SW_SHOW : SW_HIDE);
+}
+
+// Downloads the installer and restarts into it. Portable copies are pointed
+// at the release page because the setup would install a second copy.
+static void applyUpdate(LPCWSTR version) {
+    if(!updateIsInstalledCopy()) {
+        MessageBoxW(hMainWnd,
+                L"便携版请打开下载页手动替换程序文件。\n安装版可以在「关于」窗口中直接更新。",
+                L"TypeLens 更新", MB_OK | MB_ICONINFORMATION);
+        updateOpenReleasePage(version);
+        return;
+    }
+    WCHAR setup[MAX_PATH];
+    if(!updateDownloadInstaller(hMainWnd, version, setup, MAX_PATH)) {
+        return;
+    }
+    HINSTANCE r = ShellExecuteW(NULL, L"open", setup,
+            L"/VERYSILENT /NORESTART /CLOSEAPPLICATIONS", NULL, SW_SHOWNORMAL);
+    if((INT_PTR)r <= 32) {
+        MessageBoxW(hMainWnd, L"无法启动安装程序，请打开下载页手动更新。",
+                L"TypeLens 更新", MB_OK | MB_ICONWARNING);
+        updateOpenReleasePage(version);
+        return;
+    }
+    statsShutdown();
+    removeTrayLockIcons();
+    Shell_NotifyIcon(NIM_DELETE, &nid);
+    ExitProcess(0);
+}
+
 static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch(msg) {
         case WM_INITDIALOG:
             {
+                gAboutOpen = TRUE;
                 setDialogIcon(hwndDlg);
                 HICON icon = (HICON)LoadImageW(hInstance, MAKEINTRESOURCE(IDI_ICON1),
                         IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
@@ -4841,6 +4902,28 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 swprintf_s(text, L"版本 %s", version);
                 SetDlgItemText(hwndDlg, IDC_ABOUT_VERSION, text);
 
+                CheckDlgButton(hwndDlg, IDC_ABOUT_AUTOUPDATE,
+                        updateGetAutoUpdate() ? BST_CHECKED : BST_UNCHECKED);
+                HWND hFreq = GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ);
+                ComboBox_AddString(hFreq, L"每天");
+                ComboBox_AddString(hFreq, L"每 3 天");
+                ComboBox_AddString(hFreq, L"每周");
+                ComboBox_AddString(hFreq, L"每月");
+                int days = updateGetFrequencyDays();
+                int sel = 2;
+                if(days == 1) {
+                    sel = 0;
+                } else if(days == 3) {
+                    sel = 1;
+                } else if(days == 30) {
+                    sel = 3;
+                }
+                ComboBox_SetCurSel(hFreq, sel);
+                EnableWindow(hFreq, updateGetAutoUpdate());
+                ShowWindow(GetDlgItem(hwndDlg, IDC_ABOUT_INSTALL), SW_HIDE);
+                SetTimer(hwndDlg, 1, 250, NULL);
+                refreshAboutUpdate(hwndDlg);
+
                 RECT rt;
                 GetWindowRect(hwndDlg, &rt);
                 int w = rt.right - rt.left;
@@ -4853,16 +4936,68 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             return TRUE;
-        case WM_COMMAND:
-            if(LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL) {
-                EndDialog(hwndDlg, LOWORD(wParam));
+        case WM_TIMER:
+            if(wParam == 1) {
+                refreshAboutUpdate(hwndDlg);
                 return TRUE;
+            }
+            break;
+        case WM_COMMAND:
+            switch(LOWORD(wParam)) {
+                case IDC_ABOUT_CHECKUPDATE:
+                    updateCheckAsync(TRUE);
+                    refreshAboutUpdate(hwndDlg);
+                    return TRUE;
+                case IDC_ABOUT_INSTALL:
+                    {
+                        WCHAR version[32] = L"", error[256] = L"";
+                        if(updateGetState(version, 32, error, 256) == UPDATE_STATE_AVAILABLE) {
+                            applyUpdate(version);
+                        }
+                    }
+                    return TRUE;
+                case IDC_ABOUT_AUTOUPDATE:
+                    {
+                        BOOL enabled = IsDlgButtonChecked(hwndDlg, IDC_ABOUT_AUTOUPDATE) == BST_CHECKED;
+                        updateSetAutoUpdate(enabled);
+                        EnableWindow(GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ), enabled);
+                    }
+                    return TRUE;
+                case IDC_ABOUT_UPDATEFREQ:
+                    if(HIWORD(wParam) == CBN_SELCHANGE) {
+                        int s = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_ABOUT_UPDATEFREQ));
+                        int d = 7;
+                        if(s == 0) {
+                            d = 1;
+                        } else if(s == 1) {
+                            d = 3;
+                        } else if(s == 3) {
+                            d = 30;
+                        }
+                        updateSetFrequencyDays(d);
+                    }
+                    return TRUE;
+                case IDOK:
+                case IDCANCEL:
+                    EndDialog(hwndDlg, LOWORD(wParam));
+                    return TRUE;
             }
             break;
         case WM_CLOSE:
             EndDialog(hwndDlg, IDCANCEL);
             return TRUE;
         case WM_DESTROY:
+            gAboutOpen = FALSE;
+            KillTimer(hwndDlg, 1);
+            // If auto-update is on and a newer release was found while the
+            // dialog was open, hand it back to the main window now that the
+            // dialog is gone.
+            if(updateGetAutoUpdate()) {
+                WCHAR ver[32] = L"", err[256] = L"";
+                if(updateGetState(ver, 32, err, 256) == UPDATE_STATE_AVAILABLE) {
+                    PostMessageW(hMainWnd, WM_APP_UPDATE_AVAILABLE, 0, 0);
+                }
+            }
             if(gAboutTitleFont) {
                 DeleteObject(gAboutTitleFont);
                 gAboutTitleFont = NULL;
@@ -4875,7 +5010,6 @@ static BOOL CALLBACK AboutWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
     }
     return FALSE;
 }
-
 static void showAboutDialog() {
     DialogBoxW(hInstance, MAKEINTRESOURCE(IDD_DLGABOUT), hMainWnd,
             (DLGPROC)AboutWndProc);
@@ -4895,6 +5029,7 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
         case WM_APP_TICKER_TICK:
             updateTrayLockIcons(FALSE);
             statsTick();
+            updateTick();
             startFade();
             break;
         case WM_APP_PREVIEW_TICK:
@@ -4903,6 +5038,50 @@ LRESULT CALLBACK WindowFunc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPara
         case WM_APP_SHOW_SETTINGS:
             showSettingsDialog();
             break;
+        case WM_APP_UPDATE_AVAILABLE:
+            {
+                if(gAboutOpen) {
+                    return 0;
+                }
+                WCHAR version[32] = L"", error[256] = L"";
+                updateGetState(version, 32, error, 256);
+                if(!version[0]) {
+                    return 0;
+                }
+                if(updateGetAutoUpdate()) {
+                    applyUpdate(version);
+                    return 0;
+                }
+                TASKDIALOG_BUTTON buttons[3] = {
+                    {100, L"查看更新"},
+                    {101, L"打开下载页"},
+                    {IDCANCEL, L"稍后"}
+                };
+                TASKDIALOGCONFIG cfg;
+                ZeroMemory(&cfg, sizeof(cfg));
+                cfg.cbSize = sizeof(cfg);
+                cfg.hwndParent = hWnd;
+                cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+                cfg.pszWindowTitle = L"TypeLens 更新";
+                cfg.pszMainIcon = TD_INFORMATION_ICON;
+                cfg.pszMainInstruction = L"发现新版本";
+                WCHAR content[256];
+                swprintf_s(content, L"最新版本 v%s，是否查看更新？", version);
+                cfg.pszContent = content;
+                cfg.pButtons = buttons;
+                cfg.cButtons = 3;
+                cfg.nDefaultButton = 100;
+                int choice = IDCANCEL;
+                TaskDialogIndirect(&cfg, &choice, NULL, NULL);
+                if(choice == 100) {
+                    showAboutDialog();
+                } else if(choice == 101) {
+                    updateOpenReleasePage(version);
+                } else {
+                    updateSetSkipVersion(version);
+                }
+            }
+            return 0;
         // trayicon
         case WM_CREATE:
             {
@@ -5303,6 +5482,7 @@ int WINAPI WinMain(HINSTANCE hThisInst, HINSTANCE hPrevInst,
 
     loadSettings();
     statsInit(iniFile);
+    updateInit(hMainWnd, iniFile);
     autoStartEnabled = queryAutoStart();
     if(autoStartEnabled) {
         // Refresh the Run entry in case the exe was moved since last time.

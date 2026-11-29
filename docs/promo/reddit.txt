@@ -8,7 +8,7 @@ What it does:
 - Ctrl + Alt + B (or the tray menu) hides the on-screen display while sounds and statistics keep running, which is handy for quiet recordings
 - Usage statistics: today / this week / this month / all time, key counts, shortcut ranking, mouse clicks and wheel, active time, WPM, hourly chart, ANSI 104 heatmap, per-app totals (process name only), CSV export and retention settings
 
-Privacy: no network code at all. Statistics are stored locally next to the exe (typelens.stats) and never include typed text, key order, or window titles. Injected input (automation, remote sessions) and auto-repeat are ignored.
+Privacy: statistics stay local. The optional update check only contacts GitHub; no telemetry. Statistics are stored locally next to the exe (typelens.stats) and never include typed text, key order, or window titles. Injected input (automation, remote sessions) and auto-repeat are ignored.
 
 Other details:
 

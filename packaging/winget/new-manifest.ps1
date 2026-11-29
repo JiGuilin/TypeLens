@@ -126,7 +126,7 @@ Description: |-
   - Hourly chart and ANSI 104 heatmap; per-app totals store the process name only
   - CSV export, retention of 3/6/12 months or forever
 
-  No network code. Statistics never include typed text, key order or window titles.
+  No telemetry. Statistics stay local; the optional update check only contacts GitHub. Statistics never include typed text, key order or window titles.
 Tags:
   - keystroke
   - visualizer
@@ -166,7 +166,7 @@ Description: |-
   - 每小时柱状图与 ANSI 104 键盘热力图，按应用统计只记录进程名
   - CSV 导出、3/6/12 个月或永久留存
 
-  统计只保存在本机，程序不包含网络代码，不记录输入内容与顺序。
+  统计只保存在本机；更新检查可选，只访问 GitHub。不记录输入内容与顺序。
 Tags:
   - keystroke
   - visualizer

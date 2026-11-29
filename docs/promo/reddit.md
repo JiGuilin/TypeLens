@@ -24,7 +24,7 @@ What it does:
   ranking, mouse clicks and wheel, active time, WPM, hourly chart, ANSI 104 heatmap,
   per-app totals (process name only), CSV export and retention settings
 
-Privacy: no network code at all. Statistics are stored locally next to the exe
+Privacy: statistics stay local. The optional update check only contacts GitHub; no telemetry. Statistics are stored locally next to the exe
 (`typelens.stats`) and never include typed text, key order, or window titles. Injected
 input (automation, remote sessions) and auto-repeat are ignored.
 
