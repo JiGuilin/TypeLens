@@ -72,5 +72,8 @@ void statsSetEnabled(BOOL enabled);
 BOOL statsGetByApp();
 void statsSetByApp(BOOL enabled);
 void statsRangeLabel(int range, LPWSTR buf, int cch);
+// Span actually plotted by the trend chart (wider than the selected range
+// when that range covers a single day).
+void statsTrendLabel(int range, LPWSTR buf, int cch);
 void statsKeyName(UINT vk, LPWSTR buf, int cch);
 LPCWSTR statsDataPath();

@@ -4035,10 +4035,14 @@ static void refreshStatsWindow() {
     }
 
     WCHAR rangeText[64], hoursLabel[160], currentHours[160] = L"";
-    statsRangeLabelLocalized(range, rangeText, 64);
     if(gStatsChartMode == 1) {
+        statsTrendLabel(range, rangeText, 64);
+        if(!rangeText[0]) {
+            wcsncpy_s(rangeText, T(L"暂无数据"), _TRUNCATE);
+        }
         swprintf_s(hoursLabel, T(L"每日趋势   %s"), rangeText);
     } else {
+        statsRangeLabelLocalized(range, rangeText, 64);
         swprintf_s(hoursLabel, T(L"每小时按键   %s"), rangeText);
     }
     if(GetDlgItemText(hDlgStats, IDC_STATS_HOURS_LBL, currentHours, 160) == 0

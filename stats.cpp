@@ -182,6 +182,25 @@ static void rangeBounds(int range, int *first, int *last) {
     *last = today;
 }
 
+// Bounds for the trend chart. A range that covers a single day cannot be drawn
+// as a line, so it is widened to the last seven days; the chart title reports
+// the span that is actually plotted.
+static void trendBounds(int range, int *first, int *last) {
+    rangeBounds(range, first, last);
+    if(range == STATS_RANGE_ALL) {
+        if(gDays.empty()) {
+            *first = 0;
+            *last = 0;
+            return;
+        }
+        *first = gDays.begin()->first;
+        *last = gDays.rbegin()->first;
+    }
+    if(*first > 0 && *last >= *first && shiftDate(*first, 1) > *last) {
+        *first = shiftDate(*last, -6);
+    }
+}
+
 static BOOL dayInRange(int key, int first, int last) {
     return key >= first && key <= last;
 }
@@ -953,14 +972,7 @@ int statsTrendSeries(int range, StatsDayPoint *out, int max) {
         return 0;
     }
     int first = 0, last = 0;
-    rangeBounds(range, &first, &last);
-    if(range == STATS_RANGE_ALL) {
-        if(gDays.empty()) {
-            return 0;
-        }
-        first = gDays.begin()->first;
-        last = gDays.rbegin()->first;
-    }
+    trendBounds(range, &first, &last);
     if(first <= 0 || last < first) {
         return 0;
     }
@@ -1240,6 +1252,28 @@ void statsRangeLabel(int range, LPWSTR buf, int cch) {
     dateString(start, s, 16);
     dateString(today, t, 16);
     swprintf_s(buf, cch, L"%s ~ %s", s, t);
+}
+
+// Span actually covered by the trend chart, e.g. "2026-11-23 ~ 2026-11-29".
+void statsTrendLabel(int range, LPWSTR buf, int cch) {
+    if(!buf || cch <= 0) {
+        return;
+    }
+    buf[0] = L'\0';
+    int first = 0, last = 0;
+    trendBounds(range, &first, &last);
+    if(first <= 0 || last < first) {
+        return;
+    }
+    WCHAR s[16];
+    dateString(first, s, 16);
+    if(first == last) {
+        wcsncpy_s(buf, (size_t)cch, s, _TRUNCATE);
+        return;
+    }
+    WCHAR t[16];
+    dateString(last, t, 16);
+    swprintf_s(buf, (size_t)cch, L"%s ~ %s", s, t);
 }
 
 static void resolveKeyName(UINT vk, LPWSTR buf, int cch) {

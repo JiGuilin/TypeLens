@@ -198,6 +198,15 @@ static void caseMigration(const std::wstring &base) {
         trendKeys += pts[i].keys;
     }
     check(n > 0 && trendKeys == 15, "trend series sums all days");
+
+    // A single-day range must still produce a line, not a lone dot.
+    n = statsTrendSeries(STATS_RANGE_TODAY, pts, 64);
+    check(n >= 2, "today range yields a drawable trend");
+    check(n > 0 && pts[n - 1].keys == 5, "trend ends with today's keys");
+    WCHAR span[64] = L"";
+    statsTrendLabel(STATS_RANGE_TODAY, span, 64);
+    check(span[0] != L'\0' && wcschr(span, L'~') != NULL,
+            "today trend label shows the plotted span");
     statsShutdown();
 }
 
