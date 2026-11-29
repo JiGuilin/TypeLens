@@ -3599,6 +3599,135 @@ static double statsWpm(DWORD keys, DWORD activeMs) {
     return (keys / 5.0) / (activeMs / 60000.0);
 }
 
+// --- stats list sorting ----------------------------------------------------
+struct StatsKeyRow {
+    std::wstring name;
+    DWORD count;
+};
+
+struct StatsAppRow {
+    std::wstring name;
+    DWORD keys;
+    DWORD mouse;
+    DWORD wheel;
+    DWORD activeMs;
+};
+
+// Last header click per list. Column 0 is the name column; the remaining
+// columns are numeric. Direction 0 = descending, 1 = ascending.
+static int gKeySortCol = 1;
+static int gKeySortAsc = 0;
+static int gAppSortCol = 1;
+static int gAppSortAsc = 0;
+static BOOL gStatsForceRebuild = FALSE;
+
+static bool keyRowLess(const StatsKeyRow &a, const StatsKeyRow &b) {
+    if(gKeySortCol == 0) {
+        int r = lstrcmpiW(a.name.c_str(), b.name.c_str());
+        if(r != 0) {
+            return gKeySortAsc ? r < 0 : r > 0;
+        }
+    } else if(a.count != b.count) {
+        return gKeySortAsc ? a.count < b.count : a.count > b.count;
+    }
+    return a.name < b.name;
+}
+
+static bool appRowLess(const StatsAppRow &a, const StatsAppRow &b) {
+    switch(gAppSortCol) {
+        case 0: {
+            int r = lstrcmpiW(a.name.c_str(), b.name.c_str());
+            if(r != 0) {
+                return gAppSortAsc ? r < 0 : r > 0;
+            }
+            break;
+        }
+        case 1:
+            if(a.keys != b.keys) {
+                return gAppSortAsc ? a.keys < b.keys : a.keys > b.keys;
+            }
+            break;
+        case 2:
+            if(a.mouse != b.mouse) {
+                return gAppSortAsc ? a.mouse < b.mouse : a.mouse > b.mouse;
+            }
+            break;
+        case 3:
+            if(a.wheel != b.wheel) {
+                return gAppSortAsc ? a.wheel < b.wheel : a.wheel > b.wheel;
+            }
+            break;
+        case 4:
+            if(a.activeMs != b.activeMs) {
+                return gAppSortAsc ? a.activeMs < b.activeMs : a.activeMs > b.activeMs;
+            }
+            break;
+    }
+    return a.name < b.name;
+}
+
+static std::vector<StatsKeyRow> buildKeyRows(BOOL comboMode) {
+    std::vector<StatsKeyRow> rows;
+    if(comboMode) {
+        for(int i = 0; i < gStatsSnap.comboCount; i++) {
+            StatsKeyRow row;
+            row.name = gStatsSnap.combos[i].combo;
+            row.count = gStatsSnap.combos[i].count;
+            rows.push_back(row);
+        }
+    } else {
+        for(UINT vk = 0; vk < 256; vk++) {
+            if(!gStatsSnap.keyCounts[vk]) {
+                continue;
+            }
+            StatsKeyRow row;
+            WCHAR name[64];
+            statsKeyName(vk, name, 64);
+            row.name = name;
+            row.count = gStatsSnap.keyCounts[vk];
+            rows.push_back(row);
+        }
+    }
+    std::sort(rows.begin(), rows.end(), keyRowLess);
+    return rows;
+}
+
+static std::vector<StatsAppRow> buildAppRows() {
+    std::vector<StatsAppRow> rows;
+    for(int i = 0; i < gStatsSnap.appCount; i++) {
+        StatsAppRow row;
+        row.name = gStatsSnap.apps[i].name;
+        row.keys = gStatsSnap.apps[i].keys;
+        row.mouse = gStatsSnap.apps[i].mouse;
+        row.wheel = gStatsSnap.apps[i].wheel;
+        row.activeMs = gStatsSnap.apps[i].activeMs;
+        rows.push_back(row);
+    }
+    std::sort(rows.begin(), rows.end(), appRowLess);
+    return rows;
+}
+
+// Draws the up/down arrow on the header of the sorted column.
+static void setSortArrow(HWND hList, int col, BOOL asc) {
+    HWND hHeader = ListView_GetHeader(hList);
+    if(!hHeader) {
+        return;
+    }
+    int count = Header_GetItemCount(hHeader);
+    for(int i = 0; i < count; i++) {
+        HDITEM hdi;
+        ZeroMemory(&hdi, sizeof(hdi));
+        hdi.mask = HDI_FORMAT;
+        if(Header_GetItem(hHeader, i, &hdi)) {
+            hdi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if(i == col) {
+                hdi.fmt |= asc ? HDF_SORTUP : HDF_SORTDOWN;
+            }
+            Header_SetItem(hHeader, i, &hdi);
+        }
+    }
+}
+
 // --- stats list views ------------------------------------------------------
 static void setKeyListHeader(BOOL comboMode) {
     HWND h = GetDlgItem(hDlgStats, IDC_STATS_TOPKEYS);
@@ -3895,6 +4024,10 @@ static void refreshStatsWindow() {
             + gStatsSnap.appCount + (showAll ? 1u : 0u) * 3u
             + (comboMode ? 1u : 0u) * 11u;
     BOOL rebuild = !lastSigValid || sig != lastSig;
+    if(gStatsForceRebuild) {
+        rebuild = TRUE;
+        gStatsForceRebuild = FALSE;
+    }
     lastSig = sig;
     lastSigValid = TRUE;
 
@@ -3918,47 +4051,33 @@ static void refreshStatsWindow() {
         ListView_DeleteAllItems(hApps);
 
         int limit = showAll ? 256 : 10;
+        std::vector<StatsKeyRow> keyRows = buildKeyRows(comboMode);
         int item = 0;
-        if(comboMode) {
-            for(int i = 0; i < gStatsSnap.comboCount && item < limit; i++, item++) {
-                insertStatsItem(hKeys, item, gStatsSnap.combos[i].combo);
-                setStatsSubItem(hKeys, item, 1, gStatsSnap.combos[i].count);
-            }
-        } else {
-            std::vector<std::pair<DWORD, DWORD> > keyList;
-            for(UINT vk = 0; vk < 256; vk++) {
-                if(gStatsSnap.keyCounts[vk]) {
-                    keyList.push_back(std::make_pair(gStatsSnap.keyCounts[vk], vk));
-                }
-            }
-            std::sort(keyList.begin(), keyList.end());
-            for(int i = (int)keyList.size() - 1; i >= 0 && item < limit; i--, item++) {
-                WCHAR name[64];
-                statsKeyName(keyList[i].second, name, 64);
-                insertStatsItem(hKeys, item, name);
-                setStatsSubItem(hKeys, item, 1, keyList[i].first);
-            }
+        for(size_t i = 0; i < keyRows.size() && item < limit; i++, item++) {
+            insertStatsItem(hKeys, item, keyRows[i].name.c_str());
+            setStatsSubItem(hKeys, item, 1, keyRows[i].count);
         }
 
         if(GetTickCount() - gAppPathTick > 10000) {
             refreshAppPathMap();
         }
-        for(int i = 0; i < gStatsSnap.appCount; i++) {
+        std::vector<StatsAppRow> appRows = buildAppRows();
+        for(size_t i = 0; i < appRows.size(); i++) {
             std::wstring path;
             std::map<std::wstring, std::wstring>::iterator pi =
-                    gAppPathMap.find(gStatsSnap.apps[i].name);
+                    gAppPathMap.find(appRows[i].name);
             if(pi != gAppPathMap.end()) {
                 path = pi->second;
             } else {
-                appPathFromRegistry(gStatsSnap.apps[i].name, path);
+                appPathFromRegistry(appRows[i].name.c_str(), path);
             }
-            insertAppItem(hApps, i, gStatsSnap.apps[i].name, path.c_str());
-            setStatsSubItem(hApps, i, 1, gStatsSnap.apps[i].keys);
-            setStatsSubItem(hApps, i, 2, gStatsSnap.apps[i].mouse);
-            setStatsSubItem(hApps, i, 3, gStatsSnap.apps[i].wheel);
+            insertAppItem(hApps, (int)i, appRows[i].name.c_str(), path.c_str());
+            setStatsSubItem(hApps, (int)i, 1, appRows[i].keys);
+            setStatsSubItem(hApps, (int)i, 2, appRows[i].mouse);
+            setStatsSubItem(hApps, (int)i, 3, appRows[i].wheel);
             WCHAR dur[32];
-            formatDuration(gStatsSnap.apps[i].activeMs, dur, 32);
-            ListView_SetItemText(hApps, i, 4, dur);
+            formatDuration(appRows[i].activeMs, dur, 32);
+            ListView_SetItemText(hApps, (int)i, 4, dur);
         }
 
         SendMessage(hKeys, WM_SETREDRAW, TRUE, 0);
@@ -4242,6 +4361,87 @@ static void exportStatsCsv(HWND hwndDlg) {
     }
 }
 
+// Puts a NUL-terminated string on the clipboard as Unicode text.
+static BOOL setClipboardText(HWND owner, LPCWSTR text) {
+    if(!OpenClipboard(owner)) {
+        return FALSE;
+    }
+    BOOL ok = FALSE;
+    if(EmptyClipboard()) {
+        size_t len = wcslen(text);
+        HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (len + 1) * sizeof(WCHAR));
+        if(h) {
+            LPWSTR p = (LPWSTR)GlobalLock(h);
+            if(p) {
+                memcpy(p, text, (len + 1) * sizeof(WCHAR));
+                GlobalUnlock(h);
+                if(SetClipboardData(CF_UNICODETEXT, h)) {
+                    ok = TRUE;
+                } else {
+                    GlobalFree(h);
+                }
+            } else {
+                GlobalFree(h);
+            }
+        }
+    }
+    CloseClipboard();
+    return ok;
+}
+
+// Builds a readable summary of the current range and copies it to the
+// clipboard, so the numbers can be pasted into a chat or a document.
+static BOOL copyStatsToClipboard(HWND hwndDlg) {
+    refreshStatsWindow();
+    int range = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_STATS_RANGE));
+    if(range < 0 || range > STATS_RANGE_ALL) {
+        range = STATS_RANGE_TODAY;
+    }
+    WCHAR rangeText[64];
+    statsRangeLabel(range, rangeText, 64);
+    BOOL showAll = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATS_ALLKEYS));
+    BOOL comboMode = (BST_CHECKED == IsDlgButtonChecked(hwndDlg, IDC_STATS_COMBO));
+
+    WCHAR active[64];
+    formatDuration(gStatsSnap.activeMs, active, 64);
+    std::wstring text;
+    WCHAR line[512];
+    swprintf_s(line, L"TypeLens 统计（%s）\n", rangeText);
+    text += line;
+    swprintf_s(line, L"按键 %u   鼠标 %u   滚轮 %u   活跃 %s   WPM %.1f   应用 %d\n\n",
+            gStatsSnap.keys, gStatsSnap.mouse, gStatsSnap.wheel, active,
+            statsWpm(gStatsSnap.keys, gStatsSnap.activeMs), gStatsSnap.appCount);
+    text += line;
+
+    int limit = showAll ? 256 : 10;
+    std::vector<StatsKeyRow> keyRows = buildKeyRows(comboMode);
+    text += comboMode ? L"快捷键\n" : L"按键次数\n";
+    int shown = 0;
+    for(size_t i = 0; i < keyRows.size() && shown < limit; i++, shown++) {
+        swprintf_s(line, L"  %s  %u\n", keyRows[i].name.c_str(), keyRows[i].count);
+        text += line;
+    }
+    if(keyRows.empty()) {
+        text += L"  （无）\n";
+    }
+
+    text += L"\n应用统计\n";
+    std::vector<StatsAppRow> appRows = buildAppRows();
+    if(appRows.empty()) {
+        text += L"  （无）\n";
+    }
+    for(size_t i = 0; i < appRows.size(); i++) {
+        WCHAR dur[32];
+        formatDuration(appRows[i].activeMs, dur, 32);
+        swprintf_s(line, L"  %s  按键 %u  点击 %u  滚轮 %u  活跃 %s\n",
+                appRows[i].name.c_str(), appRows[i].keys, appRows[i].mouse,
+                appRows[i].wheel, dur);
+        text += line;
+    }
+
+    return setClipboardText(hwndDlg, text.c_str());
+}
+
 static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch(msg) {
         case WM_INITDIALOG:
@@ -4255,6 +4455,8 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                 ComboBox_AddString(hRange, L"全部");
                 ComboBox_SetCurSel(hRange, 0);
                 setupStatsLists(hwndDlg);
+                setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_TOPKEYS), gKeySortCol, gKeySortAsc);
+                setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_APPS), gAppSortCol, gAppSortAsc);
                 CheckDlgButton(hwndDlg, IDC_STATS_ALLKEYS,
                         GetPrivateProfileInt(L"KeyCastOW", L"statsShowAllKeys", 0, iniFile)
                                 ? BST_CHECKED : BST_UNCHECKED);
@@ -4288,6 +4490,15 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
                     return TRUE;
                 case IDC_STATS_EXPORT:
                     exportStatsCsv(hwndDlg);
+                    return TRUE;
+                case IDC_STATS_COPY:
+                    if(copyStatsToClipboard(hwndDlg)) {
+                        MessageBox(hwndDlg, L"已复制当前范围的统计到剪贴板。",
+                                L"TypeLens 统计", MB_OK | MB_ICONINFORMATION);
+                    } else {
+                        MessageBox(hwndDlg, L"复制失败，剪贴板可能被其他程序占用。",
+                                L"TypeLens 统计", MB_OK | MB_ICONWARNING);
+                    }
                     return TRUE;
                 case IDC_STATS_RESET:
                     {
@@ -4348,6 +4559,43 @@ static BOOL CALLBACK StatsWndProc(HWND hwndDlg, UINT msg, WPARAM wParam, LPARAM 
         case WM_TIMER:
             if(wParam == 1 && IsWindowVisible(hwndDlg)) {
                 refreshStatsWindow();
+            }
+            return TRUE;
+        case WM_NOTIFY:
+            {
+                LPNMHDR hdr = (LPNMHDR)lParam;
+                if(hdr && hdr->code == LVN_COLUMNCLICK) {
+                    // This SDK does not declare NMLVHEADER, but the
+                    // notification layout is NMHDR followed by the column.
+                    struct ColumnClickInfo {
+                        NMHDR hdr;
+                        int iColumn;
+                    };
+                    ColumnClickInfo *info = (ColumnClickInfo *)lParam;
+                    if(hdr->idFrom == IDC_STATS_TOPKEYS) {
+                        if(gKeySortCol == info->iColumn) {
+                            gKeySortAsc = !gKeySortAsc;
+                        } else {
+                            gKeySortCol = info->iColumn;
+                            gKeySortAsc = 0;
+                        }
+                        gStatsForceRebuild = TRUE;
+                        refreshStatsWindow();
+                        setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_TOPKEYS),
+                                gKeySortCol, gKeySortAsc);
+                    } else if(hdr->idFrom == IDC_STATS_APPS) {
+                        if(gAppSortCol == info->iColumn) {
+                            gAppSortAsc = !gAppSortAsc;
+                        } else {
+                            gAppSortCol = info->iColumn;
+                            gAppSortAsc = 0;
+                        }
+                        gStatsForceRebuild = TRUE;
+                        refreshStatsWindow();
+                        setSortArrow(GetDlgItem(hwndDlg, IDC_STATS_APPS),
+                                gAppSortCol, gAppSortAsc);
+                    }
+                }
             }
             return TRUE;
         case WM_DRAWITEM:
